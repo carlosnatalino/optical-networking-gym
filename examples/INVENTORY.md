@@ -32,6 +32,16 @@ What actually ships under `examples/`:
 - `load_sweep.py`, `static_first_fit_trace.py`: compatibility wrappers for the
   scripts above.
 
+## Multi-band networks
+
+- `multiband/gsnr_profile.py`: GSNR, ASE and NLI versus frequency of a fully lit
+  C, C+L or C+L+S line of `N` spans (CSV, and a figure with matplotlib).
+- `multiband/load_sweep.py`: blocking and its cause, utilisation and
+  fragmentation per band, GSNR margin, formats and time per request versus load,
+  for several band plans and band orders, with parallel workers (CSV).
+- `multiband/kernel_benchmark.py`: time per candidate of the multi-band and the
+  single-band QoT kernel, and time of a link refresh (CSV).
+
 ## Benchmarks and research
 
 - `JOCN_Benchmark_2024/`: reproduction of the JOCN 2024 benchmark scenario
