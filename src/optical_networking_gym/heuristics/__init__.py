@@ -1,3 +1,9 @@
+from .band_heuristics import (
+    BEST_GSNR_FIRST,
+    DEFAULT_BAND_ORDER,
+    select_band_first_fit_action,
+    select_band_first_fit_decision,
+)
 from .dispatch import HEURISTIC_NAMES, select_heuristic_action
 from .masked_heuristics import select_first_fit_action, select_random_action
 from .runtime_heuristics import (
@@ -16,9 +22,13 @@ from .runtime_heuristics import (
 )
 
 __all__ = [
+    "BEST_GSNR_FIRST",
+    "DEFAULT_BAND_ORDER",
     "HEURISTIC_NAMES",
     "RuntimeHeuristicContext",
     "build_runtime_heuristic_context",
+    "select_band_first_fit_action",
+    "select_band_first_fit_decision",
     "select_disruption_aware_first_fit_action",
     "select_first_fit_action",
     "select_first_fit_runtime_action",

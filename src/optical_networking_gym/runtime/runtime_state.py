@@ -13,6 +13,13 @@ from optical_networking_gym.optical.kernels.allocation_kernel import block_is_fr
 from optical_networking_gym.config.scenario import ScenarioConfig
 
 
+# Values of ``RuntimeState.slot_allocation`` that are not a service id: a slot
+# free for lightpaths, and a slot of a guard gap between two bands
+# (``ScenarioConfig.band_plan``), which can never be allocated.
+FREE_SLOT = -1
+GUARD_GAP_SLOT = -2
+
+
 @dataclass(slots=True)
 class ActiveService:
     request: ServiceRequest
@@ -59,9 +66,11 @@ class RuntimeState:
         self.current_request: ServiceRequest | None = None
         self.slot_allocation = np.full(
             (topology.link_count, config.num_spectrum_resources),
-            fill_value=-1,
+            fill_value=FREE_SLOT,
             dtype=np.int32,
         )
+        if config.band_plan is not None:
+            self.slot_allocation[:, ~config.band_plan.usable_mask()] = GUARD_GAP_SLOT
         self.active_services_by_id: dict[int, ActiveService] = {}
         self.disrupted_services_by_id: dict[int, ActiveService] = {}
         self.release_queue: list[tuple[float, int]] = []
@@ -125,6 +134,11 @@ class RuntimeState:
             raise ValueError("occupied slot range exceeds spectrum capacity")
         if occupied_end <= occupied_start:
             raise ValueError("occupied slot range must be non-empty")
+        plan = self.config.band_plan
+        if plan is not None and not plan.contains_block(
+            min(occupied_start, service_slot_start), max(occupied_end, logical_end)
+        ):
+            raise ValueError("a lightpath, with its guard slot, must lie entirely inside one band")
 
         if link_ids and not block_is_free(self.slot_allocation, link_indices, occupied_start, occupied_end):
             raise ValueError("occupied slot range overlaps an occupied allocation")
@@ -170,7 +184,7 @@ class RuntimeState:
         self.release_times_by_service_id.pop(service_id, None)
 
         if link_ids:
-            fill_range(self.slot_allocation, link_indices, occupied_start, occupied_end, -1)
+            fill_range(self.slot_allocation, link_indices, occupied_start, occupied_end, FREE_SLOT)
             self.link_versions[link_indices] += 1
             for link_id in link_ids:
                 self.link_active_service_ids[link_id].discard(service_id)

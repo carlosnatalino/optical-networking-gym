@@ -302,9 +302,7 @@ def _candidate_causes_disruption(
         return True
 
     occupied_slot_start = int(initial_slot)
-    occupied_slot_end_exclusive = int(initial_slot + service_num_slots)
-    if occupied_slot_end_exclusive < context.config.num_spectrum_resources:
-        occupied_slot_end_exclusive += 1
+    occupied_slot_end_exclusive = context.config.occupied_slot_end(int(initial_slot), service_num_slots)
 
     candidate = simulator.qot_engine.build_candidate(
         request=context.request,

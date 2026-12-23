@@ -131,7 +131,8 @@ def test_every_preset_is_consistent(name: str) -> None:
     _assert_consistent(build_scenario(name))
 
 
-@pytest.mark.parametrize("name", list_scenarios())
+# The grid of a multi-band preset comes from its band plan (tests/config/test_band_plan.py).
+@pytest.mark.parametrize("name", [name for name in list_scenarios() if build_scenario(name).band_plan is None])
 def test_preset_grid_overrides_rederive_the_width_and_bandwidth(name: str) -> None:
     fewer_slots = build_scenario(name, num_spectrum_resources=160)
     _assert_consistent(fewer_slots)

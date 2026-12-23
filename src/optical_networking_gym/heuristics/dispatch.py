@@ -8,11 +8,12 @@ heuristic (e.g. the JOCN 2024 strategy numbers).
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING
 
 import numpy as np
 
+from .band_heuristics import BEST_GSNR_FIRST, select_band_first_fit_action
 from .masked_heuristics import select_first_fit_action
 from .runtime_heuristics import (
     select_disruption_aware_first_fit_action,
@@ -43,6 +44,10 @@ def _runtime(select: Callable[..., int]) -> Callable[[OpticalEnv, Mapping[str, o
     return lambda env, info: int(select(env.heuristic_context()))
 
 
+def _band_first_fit(band_order: Sequence[str] | str) -> Callable[[OpticalEnv, Mapping[str, object]], int]:
+    return lambda env, info: select_band_first_fit_action(env.heuristic_context(), band_order=band_order)
+
+
 # Aliases in lookup order (the first match wins).
 _HEURISTICS: tuple[tuple[frozenset[str], Callable[[OpticalEnv, Mapping[str, object]], int]], ...] = (
     (frozenset({"jocn_ksp_ff_bm", "ksp-ff-bm", "strategy_1", "1", "first_fit"}), _masked_first_fit),
@@ -58,6 +63,17 @@ _HEURISTICS: tuple[tuple[frozenset[str], Callable[[OpticalEnv, Mapping[str, obje
     (frozenset({"lowest_fragmentation", "lowest-fragmentation"}), _runtime(select_lowest_fragmentation_action)),
     (frozenset({"highest_snr_first_fit", "highest-snr-first-fit"}), _runtime(select_highest_snr_first_fit_action)),
     (frozenset({"ksp_best_mod_last_fit", "ksp-best-mod-last-fit"}), _runtime(select_ksp_best_mod_last_fit_action)),
+    # Multi-band first fit by order of band preference (see band_heuristics.py).
+    (
+        frozenset({"band_first_fit", "band-first-fit", "band_first_fit_cls"}),
+        _band_first_fit(("C", "L", "S")),
+    ),
+    (frozenset({"band_first_fit_lcs", "band-first-fit-lcs"}), _band_first_fit(("L", "C", "S"))),
+    (frozenset({"band_first_fit_slc", "band-first-fit-slc"}), _band_first_fit(("S", "L", "C"))),
+    (
+        frozenset({"band_first_fit_best_gsnr", "band-first-fit-best-gsnr"}),
+        _band_first_fit(BEST_GSNR_FIRST),
+    ),
 )
 
 HEURISTIC_NAMES: tuple[str, ...] = tuple(sorted(name for aliases, _ in _HEURISTICS for name in aliases))

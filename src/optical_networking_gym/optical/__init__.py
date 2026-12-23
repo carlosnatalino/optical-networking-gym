@@ -14,10 +14,16 @@ if TYPE_CHECKING:
     )
     from .first_fit_example import run_episode as run_first_fit_episode
     from .kernels import accumulate_link_noise, block_is_free, candidate_starts_array, fill_range
+    from .fibre import FibreModel, RamanGainSpectrum
+    from .multiband_engine import MultibandQoTEngine, make_qot_engine
     from .qot_engine import LightpathNoiseBreakdown, QoTEngine
 
 _EXPORTS: dict[str, tuple[str, str]] = {
+    "FibreModel": (".fibre", "FibreModel"),
     "LightpathNoiseBreakdown": (".qot_engine", "LightpathNoiseBreakdown"),
+    "MultibandQoTEngine": (".multiband_engine", "MultibandQoTEngine"),
+    "RamanGainSpectrum": (".fibre", "RamanGainSpectrum"),
+    "make_qot_engine": (".multiband_engine", "make_qot_engine"),
     "QoTEngine": (".qot_engine", "QoTEngine"),
     "accumulate_link_noise": (".kernels", "accumulate_link_noise"),
     "block_is_free": (".kernels", "block_is_free"),
@@ -29,12 +35,16 @@ _EXPORTS: dict[str, tuple[str, str]] = {
 }
 
 __all__ = [
+    "FibreModel",
     "LightpathNoiseBreakdown",
+    "MultibandQoTEngine",
     "QoTEngine",
+    "RamanGainSpectrum",
     "accumulate_link_noise",
     "block_is_free",
     "candidate_starts_array",
     "fill_range",
+    "make_qot_engine",
     "run_first_fit_episode",
     "select_first_fit_action_from_env",
     "shortest_available_path_first_fit_best_modulation",

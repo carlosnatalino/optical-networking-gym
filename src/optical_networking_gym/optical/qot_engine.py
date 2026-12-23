@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 import math
+from typing import Any
 
 import numpy as np
 
@@ -76,9 +77,17 @@ class _PathSummaryStaticInputs:
 
 
 @dataclass(slots=True)
-class _PreparedCandidateSummaryInputs:
+class _PreparedPathInputs:
+    """Inputs of a route in the current runtime state, prepared once and used
+    for every candidate on it. Each engine extends it with its kernel's inputs."""
+
+    # Path constants (see ``QoTEngine._compute_path_terms``).
     nli_scale: float
     extra_nsr: float
+
+
+@dataclass(slots=True)
+class _PreparedCandidateSummaryInputs(_PreparedPathInputs):
     span_offsets: np.ndarray
     span_lengths: np.ndarray
     span_attenuation: np.ndarray
@@ -189,9 +198,22 @@ class QoTEngine:
     GSNR, whatever the source of the request. Only the CFM2 correction would
     depend on the direction (through the dispersion accumulated since the
     transmitter); that dependence is deliberately disregarded.
+
+    This engine implements the single-band model, with constant fibre
+    parameters. Scenarios with a band plan need
+    :class:`~optical_networking_gym.optical.multiband_engine.MultibandQoTEngine`;
+    ``make_qot_engine`` picks the right one for a scenario.
     """
 
+    # Whether the engine honours ``ScenarioConfig.band_plan``.
+    _supports_band_plan = False
+
     def __init__(self, config: ScenarioConfig, topology: TopologyModel) -> None:
+        if config.band_plan is not None and not self._supports_band_plan:
+            raise ValueError(
+                "QoTEngine implements the single-band model only; build the engine of a scenario "
+                "with a band plan with make_qot_engine(config, topology)"
+            )
         self.config = config
         self.topology = topology
         self._include_nli = config.qot_constraint == "ASE+NLI"
@@ -304,11 +326,13 @@ class QoTEngine:
             for link_id in changed:
                 if not 0 <= link_id < len(topology.links):
                     raise ValueError(f"unknown link id {link_id}")
+        self._validate_topology(topology)
 
         self.topology = topology
         self.topology_version += 1
         if not changed:
             return
+        self._invalidate_links(changed)
         for link_id in changed:
             (
                 self._link_span_attenuation_normalized[link_id],
@@ -331,6 +355,14 @@ class QoTEngine:
             for key in routes:
                 cache.pop(key, None)
             routes.clear()
+
+    def _validate_topology(self, topology: TopologyModel) -> None:
+        """Raise ``ValueError`` if the engine cannot model ``topology`` (hook of
+        ``set_topology``, called before anything changes)."""
+
+    def _invalidate_links(self, link_ids: set[int]) -> None:
+        """Drop what a subclass caches about the spans of ``link_ids`` (hook of
+        ``set_topology``)."""
 
     def _span_power_offsets(self, spans: tuple[Span, ...]) -> np.ndarray:
         """Channel-power offset (dB) at each span input due to EDFA gain ripple.
@@ -432,33 +464,13 @@ class QoTEngine:
             path = self.topology.path_from_link_ids(link_ids)
         prepared = self._prepare_candidate_summary_inputs(state, path)
         nli_scale, add, express, drop, transceiver = self._path_terms(path)
-        link_gsnr, link_ase, link_nli, total, _, _, _, link_sci, link_xci = path_noise(
-            prepared.span_offsets,
-            prepared.span_lengths,
-            prepared.span_attenuation,
-            prepared.span_noise_figure,
-            prepared.span_input_loss,
-            prepared.span_output_loss,
-            prepared.span_power_offset_db,
-            prepared.running_offsets,
-            prepared.running_service_ids,
-            prepared.running_center_frequencies,
-            prepared.running_bandwidths,
-            prepared.running_phi_modulation,
-            prepared.running_launch_powers,
-            current_service_id=service_id,
+        link_gsnr, link_ase, link_nli, total, _, _, _, link_sci, link_xci = self._channel_noise(
+            prepared,
+            service_id=service_id,
             center_frequency=center_frequency,
             bandwidth=bandwidth,
             launch_power=launch_power,
-            include_nli=self._include_nli,
-            frequency_start=self.config.frequency_start,
-            frequency_slot_bandwidth=self.config.frequency_slot_bandwidth,
-            interferer_psd_actual=self._interferer_psd_actual,
-            nli_scale=nli_scale,
-            extra_nsr=prepared.extra_nsr,
-            cfm2=self._cfm2,
-            cut_phi=self._cut_phi(modulation),
-            running_rho=prepared.running_rho,
+            modulation=modulation,
             split_nli=True,
         )
         raw_nli_total = float(np.sum(link_gsnr - link_ase))
@@ -475,7 +487,7 @@ class QoTEngine:
             transceiver_nsr=transceiver,
             nli_correction_nsr=raw_nli_total - float(np.sum(link_nli)),
             total_nsr=float(total),
-            n_spans=int(prepared.span_lengths.shape[0]),
+            n_spans=sum(int(self._link_span_lengths_km[link_id].shape[0]) for link_id in path.link_ids),
         )
 
     def service_noise_breakdown(self, state: RuntimeState, service_id: int) -> LightpathNoiseBreakdown:
@@ -496,6 +508,15 @@ class QoTEngine:
         if request.launch_power_dbm is None:
             return self._launch_power
         return dbm_to_watt(request.launch_power_dbm)
+
+    def channel_launch_power(
+        self, launch_power: float, service_slot_start: int, service_num_slots: int
+    ) -> float:
+        """Power (W) launched into the first span by a lightpath whose nominal
+        launch power is ``launch_power`` (``launch_power_for``). The single-band
+        model launches the nominal power whatever the slots; the multi-band one
+        applies the band's offset and tilt and the constant-density scaling."""
+        return launch_power
 
     def build_candidate(
         self,
@@ -519,7 +540,9 @@ class QoTEngine:
             service_num_slots=service_num_slots,
             center_frequency=center_frequency,
             bandwidth=bandwidth,
-            launch_power=self.launch_power_for(request),
+            launch_power=self.channel_launch_power(
+                self.launch_power_for(request), service_slot_start, service_num_slots
+            ),
         )
 
     def evaluate_candidate(self, state: RuntimeState, candidate: QoTRequest) -> QoTResult:
@@ -582,7 +605,11 @@ class QoTEngine:
             service_id=service_id,
             center_frequency=center_frequency,
             bandwidth=bandwidth,
-            launch_power=self._launch_power if launch_power is None else launch_power,
+            launch_power=self.channel_launch_power(
+                self._launch_power if launch_power is None else launch_power,
+                service_slot_start,
+                service_num_slots,
+            ),
             state=state,
             modulation=modulation,
         )
@@ -628,7 +655,7 @@ class QoTEngine:
                 service_id=service_id,
                 center_frequency=center_frequency,
                 bandwidth=bandwidth,
-                launch_power=power,
+                launch_power=self.channel_launch_power(power, service_slot_start, service_num_slots),
                 modulation=modulation,
             )
             threshold = modulation.minimum_osnr + self.config.margin
@@ -668,11 +695,47 @@ class QoTEngine:
             modulation=modulation,
         )
 
+    def first_feasible_start(
+        self,
+        *,
+        state: RuntimeState,
+        service_id: int,
+        path: PathRecord,
+        modulation: Modulation,
+        service_num_slots: int,
+        candidate_starts: np.ndarray | Sequence[int],
+        launch_power: float | None = None,
+    ) -> int | None:
+        """First of ``candidate_starts``, in the given order, whose GSNR meets
+        the threshold of ``modulation``, or ``None``.
+
+        The candidates are evaluated one by one and the evaluation stops at the
+        first feasible one, so a first-fit policy that calls it does not pay for
+        the QoT of every start slot. ``launch_power`` is the nominal power (W) of
+        the request, as in :meth:`summarize_candidate_at`.
+        """
+        prepared = self._prepare_candidate_summary_inputs(state, path)
+        nominal_power = self._launch_power if launch_power is None else launch_power
+        threshold = modulation.minimum_osnr + self.config.margin
+        slot = self.config.frequency_slot_bandwidth
+        for start in np.asarray(candidate_starts).tolist():
+            metrics = self._metrics_from_prepared(
+                prepared,
+                service_id=service_id,
+                center_frequency=self.config.frequency_start + slot * start + slot * (service_num_slots / 2.0),
+                bandwidth=slot * service_num_slots,
+                launch_power=self.channel_launch_power(nominal_power, start, service_num_slots),
+                modulation=modulation,
+            )
+            if metrics.osnr >= threshold:
+                return int(start)
+        return None
+
     def _prepare_candidate_summary_inputs(
         self,
         state: RuntimeState,
         path: PathRecord,
-    ) -> _PreparedCandidateSummaryInputs:
+    ) -> _PreparedPathInputs:
         static_inputs = self._path_summary_static_inputs(path)
         if not self._include_running_service_interference:
             return _PreparedCandidateSummaryInputs(
@@ -748,7 +811,7 @@ class QoTEngine:
     def _summarize_candidate_starts_prepared(
         self,
         *,
-        prepared_inputs: _PreparedCandidateSummaryInputs,
+        prepared_inputs: _PreparedPathInputs,
         service_id: int,
         service_num_slots: int,
         candidate_starts: np.ndarray | list[int] | tuple[int, ...],
@@ -757,6 +820,7 @@ class QoTEngine:
         path: PathRecord | None = None,
         modulation: Modulation | None = None,
     ) -> _CandidateBatchSummary:
+        assert isinstance(prepared_inputs, _PreparedCandidateSummaryInputs)
         nli_scale, extra_nsr = (
             (1.0, 0.0) if path is None else (prepared_inputs.nli_scale, prepared_inputs.extra_nsr)
         )
@@ -936,17 +1000,22 @@ class QoTEngine:
             modulation=modulation,
         )
 
-    def _metrics_from_prepared(
+    def _channel_noise(
         self,
-        prepared: _PreparedCandidateSummaryInputs,
+        prepared: _PreparedPathInputs,
         *,
         service_id: int,
         center_frequency: float,
         bandwidth: float,
         launch_power: float,
         modulation: Modulation | None,
-    ) -> _MetricsSummary:
-        _, _, _, acc_gsnr, acc_ase, acc_nli, worst_link_nli_share = path_noise(
+        split_nli: bool = False,
+    ) -> tuple[Any, ...]:
+        """Kernel call for one channel on a prepared route, in the layout of
+        ``path_noise``. ``launch_power`` is the power actually launched
+        (:meth:`channel_launch_power`)."""
+        assert isinstance(prepared, _PreparedCandidateSummaryInputs)
+        return path_noise(
             prepared.span_offsets,
             prepared.span_lengths,
             prepared.span_attenuation,
@@ -973,7 +1042,27 @@ class QoTEngine:
             cfm2=self._cfm2,
             cut_phi=self._cut_phi(modulation),
             running_rho=prepared.running_rho,
+            split_nli=split_nli,
         )
+
+    def _metrics_from_prepared(
+        self,
+        prepared: _PreparedPathInputs,
+        *,
+        service_id: int,
+        center_frequency: float,
+        bandwidth: float,
+        launch_power: float,
+        modulation: Modulation | None,
+    ) -> _MetricsSummary:
+        acc_gsnr, acc_ase, acc_nli, worst_link_nli_share = self._channel_noise(
+            prepared,
+            service_id=service_id,
+            center_frequency=center_frequency,
+            bandwidth=bandwidth,
+            launch_power=launch_power,
+            modulation=modulation,
+        )[3:7]
 
         osnr = 10.0 * math.log10(1.0 / acc_gsnr)
         ase = 10.0 * math.log10(1.0 / acc_ase)

@@ -30,6 +30,10 @@ def test_list_scenarios_returns_stable_names() -> None:
         "nobel_eu_publication",
         "nobel_eu_disruptions",
         "jocn_benchmark",
+        "nobel_eu_multiband_c",
+        "nobel_eu_multiband_cl",
+        "nobel_eu_multiband_cls",
+        "nobel_eu_multiband_cls_wide",
     )
 
 
