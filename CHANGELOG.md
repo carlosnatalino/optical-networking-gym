@@ -25,14 +25,15 @@
 - The project is now licensed under the MIT License. Until now the repository
   contradicted itself: `LICENSE` held the GPLv3 text and `pyproject.toml`
   declared `GPLv3`, while `docs/docs/get_started.md` said MIT. `LICENSE` is
-  now the MIT text, the package metadata says `License-Expression: MIT`, and
-  the README has a License section. MIT applies from this change onwards;
-  revisions obtained before it remain available under GPLv3. Material that
-  comes from GNPy keeps GNPy's BSD 3-Clause License
+  now the MIT text and the README has a License section. MIT applies from
+  this change onwards; revisions obtained before it remain available under
+  GPLv3. Material that comes from GNPy keeps GNPy's BSD 3-Clause License
   (`tests/data/gnpy/LICENSE-gnpy`, now also shipped in the sdist and the
   wheel): the example equipment files under `tests/data/gnpy/`, the amplifier
   noise-figure models ported in `network/equipment.py`, and the CORONET CONUS
-  example topology.
+  example topology. Because the wheel contains that ported code, the package
+  metadata says `License-Expression: MIT AND BSD-3-Clause`: MIT for the
+  project, BSD-3-Clause for the GNPy material.
 - Building needs setuptools 77.0.1 or newer (it was 68), in
   `build-system.requires` and in the `dev` extra. `pyproject.toml` now gives
   the licence as an SPDX expression with `license-files` (PEP 639), in place

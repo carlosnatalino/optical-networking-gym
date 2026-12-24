@@ -13,9 +13,10 @@ requires-python = ">=3.11"
 authors = [
     {name = "Carlos Natalino", email = "carlos.natalino@chalmers.se"},
 ]
-license = "MIT"
-# LICENSE-gnpy is the BSD 3-Clause notice of GNPy, whose amplifier noise-figure
-# models are ported in src/optical_networking_gym/network/equipment.py.
+license = "MIT AND BSD-3-Clause"
+# MIT is the project's own licence (LICENSE). BSD-3-Clause covers the material
+# ported from GNPy, the amplifier noise-figure models in
+# src/optical_networking_gym/network/equipment.py; LICENSE-gnpy is GNPy's notice.
 license-files = ["LICENSE", "tests/data/gnpy/LICENSE-gnpy"]
 keywords = ["optical networking", "reinforcement learning", "gym"]
 classifiers = [
