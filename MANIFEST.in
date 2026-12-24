@@ -1,0 +1,11 @@
+# Cython sources. setup.py hands its extensions to cythonize(), which replaces
+# each .pyx by the .c generated from it, so setuptools only learns about the .c
+# and would leave the .pyx (and any .pxd/.pxi it needs) out of the sdist. A
+# build from that sdist then has nothing to cythonize. While the project has no
+# .pxd or .pxi, setuptools warns that these two patterns match nothing.
+recursive-include src *.pyx *.pxd *.pxi
+
+# The generated C stays out. It depends on the numpy it was generated against
+# (C generated with numpy 2.5 does not compile against numpy 2.4), and with the
+# .pyx in the sdist every build generates its own.
+recursive-exclude src *.c
