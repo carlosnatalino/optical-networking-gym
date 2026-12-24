@@ -19,6 +19,21 @@
   T-API files. New example topology
   `examples/topologies/coronet_tapi_topology_context.json` (CORONET CONUS,
   75 ROADMs, 99 links). Closes #3.
+- Python 3.15 support. CI runs the build, both smoke tests, lint, type check
+  and the test suite on Python 3.15 in addition to 3.11 to 3.14, and
+  `pyproject.toml` lists the supported versions as trove classifiers. No
+  source change was needed. Checked on 3.15 against 3.13 with the same
+  dependency versions (numpy 2.5.5, Cython 3.3.1): the extensions build with
+  the same compiler output, the 413 tests pass without warnings, five
+  reference episodes are bit-identical, and the kernel and episode timings
+  are equal within noise. One caveat: `h5py`, part of the `dev` and
+  `research` extras, publishes no Python 3.15 wheels yet (h5py/h5py#2993),
+  so on 3.15 these extras build it from source and need the HDF5 library and
+  headers installed first (`libhdf5-dev` on Debian/Ubuntu, which the 3.15 CI
+  job installs; the Homebrew formula `hdf5` on macOS should work but is
+  untested). The package itself and its runtime dependencies need nothing
+  extra. The free-threaded build (3.15t) is not supported: importing the
+  extensions re-enables the GIL.
 
 ## 0.4.0
 

@@ -28,7 +28,7 @@ Welcome to **Optical Networking Gym**! This toolkit is designed to facilitate th
 
 Before proceeding with the installation, ensure that your system meets the following prerequisites:
 
-- **Python 3.8 or higher**: [Download Python](https://www.python.org/downloads/)
+- **Python 3.11 to 3.15**: [Download Python](https://www.python.org/downloads/)
 - **Git**: [Download Git](https://git-scm.com/downloads)
 - **pip**: Python's package installer (usually included with Python installation)
 
@@ -81,6 +81,8 @@ To include additional dependencies required for development and research activit
 ```bash
 pip install -e ".[dev,research]"
 ```
+
+**Note for Python 3.15**: both dependency groups include `h5py`, which does not publish Python 3.15 wheels yet ([h5py/h5py#2993](https://github.com/h5py/h5py/issues/2993)). On Python 3.15 it is built from source, so install the HDF5 library and its headers before running the commands of this section and of sections 5 and 6: `libhdf5-dev` on Debian/Ubuntu; on macOS the Homebrew formula `hdf5` should work but is untested. The project itself (`pip install -e .`) needs nothing extra, and on Python 3.11 to 3.14 the groups install from wheels.
 
 ## 5. Installing Development Dependencies
 

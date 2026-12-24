@@ -3,6 +3,11 @@ An Open-Source Toolkit for Benchmarking Resource Assignment Problems in Optical 
 
 ## Installation
 
+Python 3.11 to 3.15 is supported. CI runs the build, the lint and type checks
+and the test suite on each of these versions, on Linux. On Python 3.15 the
+optional dependency groups need the HDF5 library to be installed first, see
+[below](#python-315-and-the-hdf5-library).
+
 We recommend [uv](https://docs.astral.sh/uv/) for environment management:
 
 ```bash
@@ -30,11 +35,33 @@ pip install -e .
 - `dev`: test and quality tooling (`pytest`, `coverage`, `mypy`, `ruff`, `Cython`, `setuptools`).
 - `research`: plotting and notebook tooling (`matplotlib`, `jupyterlab`, `pandas`).
 
+Both groups also install `xarray`, `h5netcdf` and `h5py`, which the netCDF QoT
+dataset example (`examples/JOCN_Benchmark_2024/generate_dataset.py`) and its
+tests use.
+
 Install both with:
 
 ```bash
 uv pip install -e ".[dev,research]"
 ```
+
+### Python 3.15 and the HDF5 library
+
+`h5py` does not publish wheels for Python 3.15 yet
+([h5py/h5py#2993](https://github.com/h5py/h5py/issues/2993)). On Python 3.15,
+installing the `dev` or `research` group therefore builds `h5py` from source,
+which needs the HDF5 library and its headers on the machine before the install
+command runs:
+
+- Debian/Ubuntu: `sudo apt-get install libhdf5-dev` (this is what the Python
+  3.15 CI job does).
+- macOS: the Homebrew formula `hdf5` should work, because the `h5py` build
+  looks for the library under the Homebrew prefix, but this is untested.
+
+Without it the install stops with `Unable to load dependency HDF5`. The package
+itself and its runtime dependencies (`gymnasium`, `networkx`, `numpy`) need
+nothing extra on Python 3.15, and on Python 3.11 to 3.14 both groups install
+from wheels. This section can go once `h5py` ships Python 3.15 wheels.
 
 ## Quickstart
 
