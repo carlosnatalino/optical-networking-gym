@@ -28,7 +28,7 @@ Welcome to **Optical Networking Gym**! This toolkit is designed to facilitate th
 
 Before proceeding with the installation, ensure that your system meets the following prerequisites:
 
-- **Python 3.8 or higher**: [Download Python](https://www.python.org/downloads/)
+- **Python 3.11 to 3.14**: [Download Python](https://www.python.org/downloads/)
 - **Git**: [Download Git](https://git-scm.com/downloads)
 - **pip**: Python's package installer (usually included with Python installation)
 

@@ -42,6 +42,11 @@
   be valid exactly by one definition`), so a development environment created
   earlier with an older setuptools needs `uv pip install -e ".[dev]"` once
   more before `python setup.py build_ext --inplace`.
+- The supported Python versions are now stated: 3.11 to 3.14, the versions CI
+  tests. `pyproject.toml` lists them as trove classifiers, and the README,
+  `DEVELOPMENT.md` and `docs/docs/get_started.md` (which said "Python 3.8 or
+  higher") say the same. `requires-python` stays `>=3.11`, without an upper
+  bound, so installation on a newer Python is not refused.
 
 ## 0.4.0
 

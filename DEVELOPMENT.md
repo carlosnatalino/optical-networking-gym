@@ -11,6 +11,9 @@ uv pip install -e ".[dev]"
 The `dev` extra installs `pytest`, `coverage`, `mypy`, `ruff`, `Cython`, and
 `setuptools`.
 
+Python 3.11 to 3.14 is supported, and CI (`.github/workflows/build.yaml`) runs
+every step below on each of these versions on Linux.
+
 ## Building the Cython extensions
 
 The hot paths are implemented as Cython kernels

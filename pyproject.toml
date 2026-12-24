@@ -20,6 +20,10 @@ license-files = ["LICENSE", "tests/data/gnpy/LICENSE-gnpy"]
 keywords = ["optical networking", "reinforcement learning", "gym"]
 classifiers = [
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
 ]
 dependencies = ["gymnasium", "networkx", "numpy"]
 
