@@ -20,16 +20,6 @@ jobs:
         uses: astral-sh/setup-uv@v6
         with:
           python-version: ${{ matrix.python-version }}
-      # h5py (in the dev extra) publishes no Python 3.15 wheels yet
-      # (https://github.com/h5py/h5py/issues/2993), so on 3.15 it is built from
-      # its sdist, which needs the HDF5 library and headers. Delete this step
-      # once an h5py release with Python 3.15 wheels is older than the 30-day
-      # `exclude-newer` window set in pyproject.toml.
-      - name: Install HDF5 headers (h5py has no Python 3.15 wheels yet)
-        if: matrix.python-version == '3.15'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libhdf5-dev
       - name: Install project
         run: |
           uv venv
