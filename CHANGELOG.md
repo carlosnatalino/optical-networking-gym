@@ -4,6 +4,42 @@
 
 ### Added
 
+- Multi-core fibres (space-division multiplexing). `ScenarioConfig.multicore_fibre`
+  takes a number of cores (3, 4, 7, 12, 13, 19), a layout name, an adjacency matrix, one
+  of the fibre presets of `MULTICORE_FIBRES`, or a `MultiCoreFibre`. Every core of a link
+  has its own grid of `num_spectrum_resources` slots, only lightpaths in the same core
+  interfere nonlinearly, and the lit slots of the adjacent cores add their mean crosstalk
+  (linear coupled-power theory, weighted by the spectral overlap and the power density) to
+  1/GSNR. One number describes the crosstalk of a fibre, `xt_db_per_km` between two
+  adjacent cores. Options: `xt_loading` (`"actual"`, `"full"` for the worst case, `"off"`),
+  `xt_margin_db`, `xt_constraint` (noise, per-format threshold `Modulation.inband_xt`, or
+  both; the threshold also works with `qot_constraint="DIST"`), a wavelength slope, and
+  fan-in/fan-out devices. `make_env` accepts `multicore_fibre`. Scenarios without it give
+  bit-identical results. See `docs/docs/multicore.md`.
+- Core continuity by default: a start slot selects the core and a lightpath never leaves
+  it. `core_switching="first_fit"` or `"least_crosstalk"` lets the core change at every
+  node, with the action space of a single-core network. Arrivals and departures refresh
+  the lightpaths of the adjacent cores, as part of the disruption accounting.
+- `CoreLayout`, `CORE_LAYOUTS`, and the conversions `xt_db_per_km_from_geometry` and
+  `xt_db_per_km_from_measurement`.
+- Presets `nobel_eu_multicore_4`, `nobel_eu_multicore_7`, `nobel_eu_multicore_19`,
+  `nsfnet_multicore_7`, and the environments of Teng et al. (JOCN 2024),
+  `nsfnet_teng_2024_3core`, `nsfnet_teng_2024_7core` and `nsfnet_teng_2024_12core`.
+- Core-aware first fit, `select_core_first_fit_action` and
+  `select_core_first_fit_decision`, registered as `core_first_fit`,
+  `core_first_fit_groups`, `core_first_fit_spectrum_first`,
+  `core_first_fit_least_crosstalk` and `core_first_fit_opposite_ends`, each also with the
+  suffix `_protected`, which spares the established lightpaths. With
+  `mask_mode=RESOURCE_ONLY` the QoT is evaluated lazily, through the new
+  `QoTEngine.first_feasible_start`.
+- `spectrum_metrics(state)`, utilisation and fragmentation of the network and of every
+  core, and `crosstalk_per_slot(state)`. Core boundaries do not count as fragmentation,
+  here and in the request analysis.
+- `ActiveService.cores` and `xt_db`, `StepTransition.xt_db`, `Allocation.cores`,
+  `LightpathNoiseBreakdown.link_xt_nsr`, and `info["chosen_cores"]` and `info["xt_db"]` with
+  multi-core fibres.
+- `examples/multicore/`: `crosstalk_profile.py`, `load_sweep.py` and
+  `kernel_benchmark.py`.
 - `TopologyModel.from_file` reads `.json` files as a T-API topology context
   (`tapi-topology:topology-context`, optionally wrapped in
   `tapi-common:context`). Each ROADM becomes a node (named without the
