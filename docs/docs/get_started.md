@@ -103,18 +103,15 @@ pip install -e ".[research]"
 To build the package and run tests with coverage reporting, use the following command:
 
 ```bash
-DEBUG=1 python setup.py clean --all build_ext --force --inplace && coverage run -m pytest && coverage report
+python setup.py clean --all build_ext --force --inplace && coverage run -m pytest && coverage report
 ```
 
 ### Breakdown of Commands:
 
-- `DEBUG=1`: Enables debug mode.
 - `python setup.py clean --all`: Cleans previous builds.
 - `build_ext --force --inplace`: Compiles Cython extensions.
 - `coverage run -m pytest`: Executes tests with coverage measurement.
 - `coverage report`: Generates a coverage report.
-
-**Note for Windows Users**: The `DEBUG=1` environment variable syntax may differ. You can set it using `set DEBUG=1` before running the command or adjust accordingly.
 
 ## 8. Configuring the Development Environment
 
