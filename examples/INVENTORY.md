@@ -32,6 +32,19 @@ What actually ships under `examples/`:
 - `load_sweep.py`, `static_first_fit_trace.py`: compatibility wrappers for the
   scripts above.
 
+## Multi-core fibres
+
+- `multicore/crosstalk_profile.py`: crosstalk and GSNR versus the length of a line, for
+  several fibres, types of core and numbers of lit neighbours (CSV, and a figure with
+  matplotlib).
+- `multicore/load_sweep.py`: blocking and its cause, utilisation and fragmentation per
+  core, exposure to crosstalk, crosstalk and GSNR margin at establishment, disruptions,
+  formats and time per request versus load, for any combination of scenarios, fibres,
+  crosstalk levels, loading modes, core policies and core switching, with parallel
+  workers (CSV).
+- `multicore/kernel_benchmark.py`: time of the crosstalk against that of the NLI, of a
+  link refresh, and of a request with a growing number of cores (CSV).
+
 ## Benchmarks and research
 
 - `JOCN_Benchmark_2024/`: reproduction of the JOCN 2024 benchmark scenario

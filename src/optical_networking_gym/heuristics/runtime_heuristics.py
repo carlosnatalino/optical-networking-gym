@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -7,14 +9,15 @@ import numpy as np
 
 from optical_networking_gym.contracts import ActionSelection, CandidateRewardMetrics
 from optical_networking_gym.contracts.enums import MaskMode
+from optical_networking_gym.network.allocation import available_slots_for_path, core_path_at
 from optical_networking_gym.network.topology import TopologyModel
 from optical_networking_gym.runtime.action_codec import decode_action, encode_action, reject_action
 from optical_networking_gym.runtime.request_analysis import PATH_FEATURE_NAMES, RequestAnalysis
-from optical_networking_gym.runtime.runtime_state import RuntimeState
+from optical_networking_gym.runtime.runtime_state import ActiveService, RuntimeState
 
 if TYPE_CHECKING:
     from optical_networking_gym.config.scenario import ScenarioConfig
-    from optical_networking_gym.contracts import ServiceRequest
+    from optical_networking_gym.contracts import QoTRequest, ServiceRequest
     from optical_networking_gym.envs.optical_env import OpticalEnv
     from optical_networking_gym.runtime.simulator import Simulator
 
@@ -122,12 +125,7 @@ def _modulation_offsets_by_descending_efficiency(context: RuntimeHeuristicContex
 
 def _legacy_path_load(context: RuntimeHeuristicContext, path_index: int) -> float:
     path = context.analysis.paths[path_index]
-    if path.link_ids:
-        link_indices = np.asarray(path.link_ids, dtype=np.intp)
-        free_mask = np.all(context.state.slot_allocation[link_indices, :] == -1, axis=0)
-    else:
-        free_mask = np.ones(context.config.num_spectrum_resources, dtype=np.bool_)
-    free_slots = float(free_mask.sum())
+    free_slots = float(available_slots_for_path(context.state, path).sum())
     hops = max(1, int(path.hops))
     return float(free_slots / np.sqrt(hops))
 
@@ -139,7 +137,7 @@ def select_jocn_ls_bm_ksp_action(
     valid_flags = _valid_start_flags(context)
     modulation_offsets = _modulation_offsets_by_descending_efficiency(context)
 
-    for initial_slot in range(context.config.num_spectrum_resources):
+    for initial_slot in range(context.config.num_start_slots):
         for modulation_offset in modulation_offsets:
             for path_index, _path in enumerate(context.analysis.paths):
                 if not bool(valid_flags[path_index, modulation_offset, initial_slot]):
@@ -282,6 +280,94 @@ def select_first_fit_action(source: OpticalEnv | Simulator | RuntimeHeuristicCon
     return action
 
 
+def _build_candidate(
+    context: RuntimeHeuristicContext, path_index: int, modulation_offset: int, initial_slot: int
+) -> QoTRequest:
+    """Candidate lightpath of the current request, with its core on every link."""
+    config = context.config
+    path = context.analysis.paths[path_index]
+    num_slots = int(context.analysis.required_slots_by_path_mod[path_index, modulation_offset])
+    return context.simulator.qot_engine.build_candidate(
+        request=context.request,
+        path=path,
+        modulation=config.modulations[int(context.analysis.modulation_indices[modulation_offset])],
+        service_slot_start=initial_slot,
+        service_num_slots=num_slots,
+        cores=core_path_at(context.state, path, initial_slot, num_slots)
+        if config.num_cores > 1
+        else None,
+    )
+
+
+@contextmanager
+def _provisioned(
+    context: RuntimeHeuristicContext, candidate: QoTRequest
+) -> Iterator[ActiveService]:
+    """The runtime state with ``candidate`` established; it is released on exit."""
+    state = context.state
+    service = state.apply_provision(
+        request=candidate.request,
+        path=candidate.path,
+        service_slot_start=candidate.service_slot_start,
+        service_num_slots=candidate.service_num_slots,
+        occupied_slot_start=candidate.service_slot_start,
+        occupied_slot_end_exclusive=context.config.occupied_slot_end(
+            candidate.service_slot_start, candidate.service_num_slots
+        ),
+        modulation=candidate.modulation,
+        center_frequency=candidate.center_frequency,
+        bandwidth=candidate.bandwidth,
+        launch_power=candidate.launch_power,
+        cores=candidate.cores,
+    )
+    try:
+        yield service
+    finally:
+        state.apply_release(candidate.service_id)
+
+
+def _lightpaths_below_limit(
+    context: RuntimeHeuristicContext, service_ids: Sequence[int]
+) -> list[int]:
+    """Established lightpaths of ``service_ids`` that miss their QoT limit in the current
+    state. Those without a modulation are skipped."""
+    engine, state = context.simulator.qot_engine, context.state
+    below: list[int] = []
+    for service_id in service_ids:
+        modulation = state.active_services_by_id[service_id].modulation
+        if (
+            modulation is not None
+            and engine.service_margin_db(modulation, engine.recompute_service(state, service_id))
+            < 0.0
+        ):
+            below.append(service_id)
+    return below
+
+
+def find_harmed_lightpaths(
+    context: RuntimeHeuristicContext,
+    *,
+    path_index: int,
+    modulation_offset: int,
+    initial_slot: int,
+) -> tuple[int, ...]:
+    """Established lightpaths that a candidate would push below their QoT limit, through
+    NLI in the same core or crosstalk from an adjacent one. Lightpaths that miss the limit
+    without the candidate are not counted.
+
+    The candidate is established, the QoT of all the lightpaths it can affect is
+    recomputed, and it is released again.
+    """
+    state = context.state
+    candidate = _build_candidate(context, path_index, modulation_offset, initial_slot)
+    with _provisioned(context, candidate) as service:
+        below = _lightpaths_below_limit(
+            context, context.simulator.qot_engine.services_impacted_by(state, service)
+        )
+    already_below = _lightpaths_below_limit(context, below)
+    return tuple(service_id for service_id in below if service_id not in already_below)
+
+
 def _candidate_causes_disruption(
     context: RuntimeHeuristicContext,
     *,
@@ -294,70 +380,14 @@ def _candidate_causes_disruption(
     if not context.config.measure_disruptions:
         return False
 
-    path = context.analysis.paths[path_index]
-    modulation_index = int(context.analysis.modulation_indices[modulation_offset])
-    modulation = context.config.modulations[modulation_index]
-    service_num_slots = int(context.analysis.required_slots_by_path_mod[path_index, modulation_offset])
-    if service_num_slots <= 0:
+    if int(context.analysis.required_slots_by_path_mod[path_index, modulation_offset]) <= 0:
         return True
-
-    occupied_slot_start = int(initial_slot)
-    occupied_slot_end_exclusive = int(initial_slot + service_num_slots)
-    if occupied_slot_end_exclusive < context.config.num_spectrum_resources:
-        occupied_slot_end_exclusive += 1
-
-    candidate = simulator.qot_engine.build_candidate(
-        request=context.request,
-        path=path,
-        modulation=modulation,
-        service_slot_start=int(initial_slot),
-        service_num_slots=service_num_slots,
-    )
-    qot_result = simulator.qot_engine.evaluate_candidate(state, candidate)
-    if not qot_result.meets_threshold:
+    candidate = _build_candidate(context, path_index, modulation_offset, int(initial_slot))
+    if not simulator.qot_engine.evaluate_candidate(state, candidate).meets_threshold:
         return True
-
-    state.apply_provision(
-        request=context.request,
-        path=path,
-        service_slot_start=int(initial_slot),
-        service_num_slots=service_num_slots,
-        occupied_slot_start=occupied_slot_start,
-        occupied_slot_end_exclusive=occupied_slot_end_exclusive,
-        modulation=modulation,
-        center_frequency=candidate.center_frequency,
-        bandwidth=candidate.bandwidth,
-        launch_power=candidate.launch_power,
-    )
-    try:
-        state.apply_qot_updates(
-            {
-                context.request.service_id: {
-                    "osnr": qot_result.osnr,
-                    "ase": qot_result.ase,
-                    "nli": qot_result.nli,
-                }
-            }
-        )
-        impacted_ids = simulator.qot_engine.impacted_service_ids(
-            state,
-            path,
-            exclude_service_id=context.request.service_id,
-        )
-        if not impacted_ids:
-            return False
-        for update in simulator.qot_engine.refresh_services(state, impacted_ids):
-            if update.service_id not in state.active_services_by_id:
-                continue
-            service = state.active_services_by_id[update.service_id]
-            if service.modulation is None:
-                continue
-            threshold = float(service.modulation.minimum_osnr + context.config.margin)
-            if float(update.osnr) < threshold:
-                return True
-        return False
-    finally:
-        state.apply_release(context.request.service_id)
+    with _provisioned(context, candidate) as service:
+        impacted_ids = simulator.qot_engine.services_impacted_by(state, service)
+        return bool(_lightpaths_below_limit(context, impacted_ids))
 
 
 def select_disruption_aware_first_fit_action(
@@ -565,6 +595,7 @@ def select_lowest_fragmentation_action(
 __all__ = [
     "RuntimeHeuristicContext",
     "build_runtime_heuristic_context",
+    "find_harmed_lightpaths",
     "select_disruption_aware_first_fit_action",
     "select_first_fit_action",
     "select_first_fit_decision",

@@ -416,13 +416,16 @@ def summarize_candidate_starts(
     cfm2: bool = False,
     cut_phi: float = 0.0,
     running_rho: np.ndarray | None = None,
+    candidate_nsr: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Evaluate the GSNR margin of every candidate start slot on one path.
 
     The per-link NSRs are summed over the links of the path (incoherent
     accumulation); the path NLI is then multiplied by ``nli_scale`` (coherent
     accumulation factor, 1 = incoherent) and ``extra_nsr`` (node/transceiver
-    terms, constant along the path) is added before converting to GSNR.
+    terms, constant along the path) is added before converting to GSNR, with
+    ``candidate_nsr`` (one more NSR per candidate, the inter-core crosstalk of a
+    multi-core fibre) if given.
 
     Returns:
         ``(meets_threshold, osnr_margin, nli_share, worst_link_nli_share)``.
@@ -456,6 +459,11 @@ def summarize_candidate_starts(
     )
 
     candidate_count = starts.shape[0]
+    extra_by_candidate = None
+    if candidate_nsr is not None:
+        extra_by_candidate = np.asarray(candidate_nsr, dtype=np.float64)
+        if extra_by_candidate.shape[0] != candidate_count:
+            raise ValueError("candidate_nsr must have one entry per candidate start")
     link_count = max(0, span_offsets_arr.shape[0] - 1)
     bandwidth = frequency_slot_bandwidth * service_num_slots
     center_frequency_offset = frequency_slot_bandwidth * (service_num_slots / 2.0)
@@ -517,7 +525,11 @@ def summarize_candidate_starts(
         if nli_scale != 1.0:
             acc_gsnr += (nli_scale - 1.0) * acc_nli_raw
             acc_nli *= nli_scale
-        acc_gsnr += extra_nsr
+        if extra_by_candidate is None:
+            acc_gsnr += extra_nsr
+        else:
+            # The rounding of ``path_noise`` with the sum as its ``extra_nsr``.
+            acc_gsnr += extra_nsr + extra_by_candidate[candidate_pos]
         osnr = 10.0 * math.log10(1.0 / acc_gsnr)
         total_nli_share = acc_nli / (acc_ase + acc_nli) if (acc_ase > 0.0 or acc_nli > 0.0) else 0.0
         meets_threshold[candidate_pos] = osnr >= threshold

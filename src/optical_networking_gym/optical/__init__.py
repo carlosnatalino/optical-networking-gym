@@ -8,6 +8,7 @@ if TYPE_CHECKING:
     # runtime because eager subpackage imports create import cycles
     # (e.g. contracts -> network -> runtime -> contracts and
     # optical -> envs -> runtime -> features -> optical).
+    from .crosstalk import CrosstalkModel
     from .first_fit import (
         select_first_fit_action_from_env,
         shortest_available_path_first_fit_best_modulation,
@@ -17,6 +18,7 @@ if TYPE_CHECKING:
     from .qot_engine import LightpathNoiseBreakdown, QoTEngine
 
 _EXPORTS: dict[str, tuple[str, str]] = {
+    "CrosstalkModel": (".crosstalk", "CrosstalkModel"),
     "LightpathNoiseBreakdown": (".qot_engine", "LightpathNoiseBreakdown"),
     "QoTEngine": (".qot_engine", "QoTEngine"),
     "accumulate_link_noise": (".kernels", "accumulate_link_noise"),
@@ -29,6 +31,7 @@ _EXPORTS: dict[str, tuple[str, str]] = {
 }
 
 __all__ = [
+    "CrosstalkModel",
     "LightpathNoiseBreakdown",
     "QoTEngine",
     "accumulate_link_noise",

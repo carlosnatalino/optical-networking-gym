@@ -247,6 +247,73 @@ def _jocn_benchmark() -> ScenarioConfig:
     )
 
 
+def _multicore(name: str, cores: int, *, load: float, **overrides: Any) -> ScenarioConfig:
+    """``jocn_benchmark`` with multi-core fibres (docs/docs/multicore.md).
+
+    Spans, paths, formats, launch power and traffic are those of the single-core preset,
+    so the two can be compared directly; every core has the grid of 320 slots. The fibre
+    is the default one for the number of cores (-60 dB/km between adjacent cores), with
+    the crosstalk of the lit lightpaths in the GSNR. The loads give a request blocking of
+    about 1 % with the ``core_first_fit`` heuristic.
+    """
+    return replace(
+        _jocn_benchmark(),
+        scenario_id=name,
+        multicore_fibre=cores,
+        load=load,
+        traffic_source=None,
+        **overrides,
+    )
+
+
+# Formats of [Teng_2024_DeepreinforcementlearningbasedRMSCASpace], Table 1: reach (km) and
+# crosstalk threshold (dB). The reference is in config/multicore.py.
+def _teng_modulations() -> tuple[Modulation, ...]:
+    return (
+        Modulation("BPSK", 8_000.0, 1, inband_xt=-14.0),
+        Modulation("QPSK", 4_000.0, 2, inband_xt=-18.5),
+        Modulation("8QAM", 2_000.0, 3, inband_xt=-21.0),
+        Modulation("16QAM", 1_000.0, 4, inband_xt=-25.0),
+        Modulation("32QAM", 500.0, 5, inband_xt=-27.0),
+    )
+
+
+def _nsfnet_teng_2024(cores: int, *, slots: int, load: float) -> ScenarioConfig:
+    """Environments of Table 3 of [Teng_2024_DeepreinforcementlearningbasedRMSCASpace].
+
+    The formats are limited by a reach table and by a crosstalk threshold, evaluated for
+    the worst case (all the adjacent cores lit), instead of the GSNR. ``core_switching``
+    is off, as in the ``-CC`` variants of the paper; set it to ``"least_crosstalk"`` for
+    the ``-CS`` ones. The bit rates are the integers from 25 to 100 Gb/s.
+    """
+    return ScenarioConfig(
+        scenario_id=f"nsfnet_teng_2024_{cores}core",
+        topology_id="nsfnet_chen",
+        topology_dir=BUILTIN_TOPOLOGY_DIR,
+        k_paths=5,
+        num_spectrum_resources=slots,
+        episode_length=1_000,
+        bit_rates=tuple(range(25, 101)),
+        load=load,
+        mean_holding_time=DEFAULT_MEAN_HOLDING_TIME,
+        qot_constraint="DIST",
+        multicore_fibre=f"teng_2024_{cores}core",
+        xt_loading="full",
+        xt_constraint="threshold",
+        modulations=_teng_modulations(),
+        modulations_to_consider=5,
+        seed=DEFAULT_SEED,
+    )
+
+
+def _nsfnet_multicore_7() -> ScenarioConfig:
+    # The routes of NSFNET are 1.5 to 2 times longer than those of nobel-eu, so the
+    # launch power is higher to keep the wide channels above the ASE.
+    return _multicore(
+        "nsfnet_multicore_7", 7, load=2_000.0, topology_id="nsfnet_chen", launch_power_dbm=0.0
+    )
+
+
 _PRESETS = {
     "ring4_quickstart": _ring4_quickstart,
     "nobel_eu_baseline": _nobel_eu_baseline,
@@ -254,6 +321,13 @@ _PRESETS = {
     "nobel_eu_publication": _nobel_eu_publication,
     "nobel_eu_disruptions": _nobel_eu_disruptions,
     "jocn_benchmark": _jocn_benchmark,
+    "nobel_eu_multicore_4": lambda: _multicore("nobel_eu_multicore_4", 4, load=950.0),
+    "nobel_eu_multicore_7": lambda: _multicore("nobel_eu_multicore_7", 7, load=1_750.0),
+    "nobel_eu_multicore_19": lambda: _multicore("nobel_eu_multicore_19", 19, load=5_000.0),
+    "nsfnet_multicore_7": _nsfnet_multicore_7,
+    "nsfnet_teng_2024_3core": lambda: _nsfnet_teng_2024(3, slots=100, load=425.0),
+    "nsfnet_teng_2024_7core": lambda: _nsfnet_teng_2024(7, slots=320, load=4_000.0),
+    "nsfnet_teng_2024_12core": lambda: _nsfnet_teng_2024(12, slots=320, load=7_500.0),
 }
 
 

@@ -1,18 +1,28 @@
 from __future__ import annotations
 
 from collections import OrderedDict
+from collections.abc import Sequence
 from dataclasses import dataclass
 import math
 
 import numpy as np
 
 from optical_networking_gym.contracts import CandidateRewardMetrics, MaskMode, ServiceRequest
+from optical_networking_gym.config.multicore import SlotSegment
 from optical_networking_gym.config.scenario import ScenarioConfig
 from optical_networking_gym.runtime.runtime_state import RuntimeState
-from optical_networking_gym.network.allocation import compute_required_slots
+from optical_networking_gym.network.allocation import (
+    available_slots_for_path,
+    candidate_start_indices,
+    compute_required_slots,
+    core_switching_starts,
+)
 from optical_networking_gym.network.topology import PathRecord, TopologyModel
-from optical_networking_gym.optical.kernels.allocation_kernel import candidate_starts_array
-from optical_networking_gym.optical.qot_engine import QoTEngine, _PreparedCandidateSummaryInputs
+from optical_networking_gym.optical.qot_engine import (
+    QoTEngine,
+    _PreparedCandidateSummaryInputs,
+    _PreparedCores,
+)
 
 try:
     from optical_networking_gym.runtime import _request_analysis_kernels as _request_analysis_kernels_module
@@ -206,7 +216,7 @@ class RequestAnalysis:
 
     @property
     def gsnr_db_by_start(self) -> np.ndarray:
-        """GSNR (dB) of every candidate, shape ``(k_paths, modulations, slots)``
+        """GSNR (dB) of every candidate, shape ``(k_paths, modulations, start slots)``
         like ``osnr_margin_by_start``: the margin plus the threshold of the
         format (``minimum_osnr + margin``). NaN where the QoT was not evaluated
         (no free block, a padded path or format, or a non-GSNR constraint). The
@@ -250,7 +260,7 @@ class RequestAnalysis:
             return None
         if path_index < 0 or path_index >= self.config.k_paths:
             return None
-        if initial_slot < 0 or initial_slot >= self.config.num_spectrum_resources:
+        if initial_slot < 0 or initial_slot >= self.config.num_start_slots:
             return None
         if not self.resource_valid_starts[path_index, modulation_offset, initial_slot]:
             return None
@@ -375,14 +385,21 @@ class RequestAnalysisEngine:
         # Lean analysis: only what the mask and the QoT need (the inspection
         # arrays and the observation features need the full one).
         lean = self.config.analysis_detail == "resources" and not include_inspection
-        total_slots = self.config.num_spectrum_resources
+        # With multi-core fibres the start slots are those of every core, one core after
+        # the other, and the free blocks are analysed core by core: a lightpath cannot
+        # leave its core, and the boundary between two cores is not fragmentation. With
+        # core switching the start slots are those of the grid that all cores share.
+        total_slots = self.config.num_start_slots
+        segments = self.config.start_segments
+        core_switching = self.config.core_switching is not None
+        usable_slots = self.config.num_usable_slots
         max_paths = self.config.k_paths
         full_modulation_count = len(self.config.modulations)
         selected_count = self.config.resolved_modulations_to_consider
         block_count_scale = max(1, math.ceil(total_slots / 2))
         free_slots_ratio = float(np.count_nonzero(state.slot_allocation == -1)) / state.slot_allocation.size
         active_services_norm = min(
-            len(state.active_services_by_id) / max(1, self.topology.link_count * self.config.num_spectrum_resources),
+            len(state.active_services_by_id) / max(1, self.topology.link_count * usable_slots),
             1.0,
         )
         required_slots_by_modulation = np.asarray(
@@ -401,20 +418,26 @@ class RequestAnalysisEngine:
         link_metrics: np.ndarray | None = None
         mean_link_entropy = 0.0
         if not lean:
-            link_metrics = _build_link_metrics(state, self.topology, total_slots)
+            link_metrics = _build_link_metrics(
+                state.slot_allocation, self.config.slots_per_link, self.config.link_segments
+            )
             mean_link_entropy = float(link_metrics[:, 1].mean()) if link_metrics.size else 0.0
-        path_free_runs: list[_FreeRunAnalysis] = []
+        path_free_runs: list[tuple[_FreeRunAnalysis, ...]] = []  # one entry per core
 
         for path_index, path in enumerate(paths):
             if not path.link_ids:
                 common_free_masks[path_index, :] = True
+            elif core_switching:
+                common_free_masks[path_index, :] = available_slots_for_path(state, path)
             else:
                 common_free_masks[path_index, :] = np.all(
                     state.slot_allocation[self._path_link_indices[path.id], :] == -1,
                     axis=0,
                 )
             if not lean:
-                path_free_runs.append(_analyze_free_mask(common_free_masks[path_index, :]))
+                path_free_runs.append(
+                    _analyze_free_mask_by_segment(common_free_masks[path_index, :], segments)
+                )
 
         # The work arrays have k_paths rows even when the request has fewer
         # paths, so selecting the formats yields the final (padded) shape: the
@@ -431,7 +454,9 @@ class RequestAnalysisEngine:
         fragmentation_damage_largest_block_full = np.zeros(work_shape, dtype=np.float32)
 
         request_launch_power = self.qot_engine.launch_power_for(request)
-        prepared_qot_inputs_by_path: list[_PreparedCandidateSummaryInputs | None] = []
+        prepared_qot_inputs_by_path: list[
+            _PreparedCandidateSummaryInputs | _PreparedCores | None
+        ] = []
         for path in paths:
             if self.config.mask_mode is MaskMode.RESOURCE_ONLY or self.config.qot_constraint == "DIST":
                 prepared_qot_inputs_by_path.append(None)
@@ -451,7 +476,11 @@ class RequestAnalysisEngine:
                 if required_slots > total_slots:
                     continue
 
-                candidate_indices = candidate_starts_array(free_mask, required_slots)
+                candidate_indices = (
+                    core_switching_starts(state, path, required_slots)
+                    if core_switching
+                    else candidate_start_indices(free_mask, required_slots, segments)
+                )
                 if candidate_indices.size == 0:
                     continue
                 resource_valid_full[path_index, modulation_index, candidate_indices] = True
@@ -460,12 +489,12 @@ class RequestAnalysisEngine:
                     (
                         fragmentation_damage_num_blocks_full[path_index, modulation_index, candidate_indices],
                         fragmentation_damage_largest_block_full[path_index, modulation_index, candidate_indices],
-                    ) = _fragmentation_damage_by_candidates(
-                        free_runs=path_free_runs[path_index],
+                    ) = _fragmentation_damage(
+                        free_runs_by_segment=path_free_runs[path_index],
                         candidate_indices=candidate_indices,
                         service_num_slots=required_slots,
-                        total_slots=total_slots,
                         block_count_scale=block_count_scale,
+                        segments=segments,
                     )
 
                 if self.config.mask_mode is MaskMode.RESOURCE_ONLY:
@@ -474,8 +503,17 @@ class RequestAnalysisEngine:
 
                 if self.config.qot_constraint == "DIST":
                     if path.length_km <= modulation.maximum_length:
-                        qot_valid_full[path_index, modulation_index, candidate_indices] = True
-                        modulation_has_feasible_path = True
+                        # The reach is the only limit, unless the crosstalk has one too.
+                        feasible = self.qot_engine.meets_xt_threshold(
+                            state,
+                            path=path,
+                            modulation=modulation,
+                            service_num_slots=required_slots,
+                            candidate_starts=candidate_indices,
+                        )
+                        qot_valid_full[path_index, modulation_index, candidate_indices] = feasible
+                        if feasible.any():
+                            modulation_has_feasible_path = True
                     continue
 
                 prepared_inputs = prepared_qot_inputs_by_path[path_index]
@@ -593,6 +631,66 @@ class RequestAnalysisEngine:
         )
 
 
+def _combine_segments(
+    values_by_segment: list[np.ndarray], segments: Sequence[SlotSegment]
+) -> np.ndarray:
+    """Mean of metrics computed inside each segment (core), weighted by its slots.
+
+    An empty multi-core network is then not fragmented. For the utilisation the result is
+    exactly the occupied share of the slots.
+    """
+    total = sum(segment.num_slots for segment in segments)
+    return np.asarray(
+        sum(
+            (segment.num_slots / total) * values.astype(np.float64)
+            for segment, values in zip(segments, values_by_segment)
+        )
+    )
+
+
+def _analyze_free_mask_by_segment(
+    free_mask: np.ndarray, segments: Sequence[SlotSegment]
+) -> tuple[_FreeRunAnalysis, ...]:
+    """Free blocks of a path, one analysis per segment."""
+    if len(segments) == 1:
+        return (_analyze_free_mask(free_mask),)
+    return tuple(_analyze_free_mask(free_mask[segment.slots]) for segment in segments)
+
+
+def _fragmentation_damage(
+    *,
+    free_runs_by_segment: tuple[_FreeRunAnalysis, ...],
+    candidate_indices: np.ndarray,
+    service_num_slots: int,
+    block_count_scale: int,
+    segments: Sequence[SlotSegment],
+) -> tuple[np.ndarray, np.ndarray]:
+    """Fragmentation damage of every candidate, evaluated inside its segment and
+    normalised by the whole slot axis. ``candidate_indices`` must be sorted."""
+    if len(segments) == 1:
+        return _fragmentation_damage_by_candidates(
+            free_runs=free_runs_by_segment[0],
+            candidate_indices=candidate_indices,
+            service_num_slots=service_num_slots,
+            total_slots=segments[0].num_slots,
+            block_count_scale=block_count_scale,
+        )
+    parts = []
+    for segment, free_runs in zip(segments, free_runs_by_segment):
+        first, last = np.searchsorted(candidate_indices, (segment.slot_start, segment.slot_end))
+        parts.append(
+            _fragmentation_damage_by_candidates(
+                free_runs=free_runs,
+                candidate_indices=candidate_indices[first:last] - np.int32(segment.slot_start),
+                service_num_slots=service_num_slots,
+                total_slots=segment.num_slots,
+                block_count_scale=block_count_scale,
+                largest_block_scale=sum(other.num_slots for other in segments),
+            )
+        )
+    return np.concatenate([part[0] for part in parts]), np.concatenate([part[1] for part in parts])
+
+
 def _fragmentation_damage_by_candidates(
     *,
     free_runs: _FreeRunAnalysis,
@@ -600,7 +698,10 @@ def _fragmentation_damage_by_candidates(
     service_num_slots: int,
     total_slots: int,
     block_count_scale: int,
+    largest_block_scale: int | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
+    if largest_block_scale is None:
+        largest_block_scale = total_slots
     if _fragmentation_damage_by_candidates_kernel is not None:
         return _fragmentation_damage_by_candidates_kernel(
             candidate_indices,
@@ -613,7 +714,7 @@ def _fragmentation_damage_by_candidates(
             service_num_slots,
             total_slots,
             float(block_count_scale),
-            float(total_slots),
+            float(largest_block_scale),
         )
 
     num_blocks_damage = np.zeros(candidate_indices.shape[0], dtype=np.float32)
@@ -641,7 +742,7 @@ def _fragmentation_damage_by_candidates(
         if post_count > summary_count:
             num_blocks_damage[offset] = (post_count - summary_count) / block_count_scale
         if summary_largest > post_largest:
-            largest_block_damage[offset] = (summary_largest - post_largest) / total_slots
+            largest_block_damage[offset] = (summary_largest - post_largest) / largest_block_scale
     return num_blocks_damage, largest_block_damage
 
 
@@ -670,15 +771,25 @@ def _modulation_window_from_max_feasible(
     return modulation_indices
 
 
-def _build_link_metrics(state: RuntimeState, topology: TopologyModel, total_slots: int) -> np.ndarray:
+def _build_link_metrics(
+    slot_allocation: np.ndarray, total_slots: int, segments: Sequence[SlotSegment] | None = None
+) -> np.ndarray:
+    """Spectrum metrics of every link, one row per link: utilisation, entropy of the free
+    blocks, external fragmentation, compactness, number of free blocks (normalised) and
+    root of the sum of squares of the free blocks. With several ``segments`` (the cores of
+    a multi-core fibre) each metric is the mean over them."""
+    if segments is not None and len(segments) > 1:
+        by_segment = _build_segment_link_metrics(slot_allocation, segments)
+        return _combine_segments(by_segment, segments).astype(np.float32)
     if _build_link_metrics_kernel is not None:
-        return _build_link_metrics_kernel(state.slot_allocation, total_slots)
+        return _build_link_metrics_kernel(slot_allocation, total_slots)
 
-    metrics = np.zeros((topology.link_count, 6), dtype=np.float32)
+    link_count = slot_allocation.shape[0]
+    metrics = np.zeros((link_count, 6), dtype=np.float32)
     max_block_count = max(1, math.ceil(total_slots / 2))
 
-    for link_id in range(topology.link_count):
-        slot_row = state.slot_allocation[link_id, :]
+    for link_id in range(link_count):
+        slot_row = slot_allocation[link_id, :]
         free_mask = slot_row == -1
         free_summary = _free_block_summary(free_mask)
         occupied_slots = 0
@@ -711,6 +822,16 @@ def _build_link_metrics(state: RuntimeState, topology: TopologyModel, total_slot
     return metrics
 
 
+def _build_segment_link_metrics(
+    slot_allocation: np.ndarray, segments: Sequence[SlotSegment]
+) -> list[np.ndarray]:
+    """``_build_link_metrics`` of every segment, taken as a grid of its own."""
+    return [
+        _build_link_metrics(slot_allocation[:, segment.slots], segment.num_slots)
+        for segment in segments
+    ]
+
+
 def _build_global_features(analysis: RequestAnalysis) -> np.ndarray:
     if _build_global_features_kernel is not None:
         return _build_global_features_kernel(
@@ -736,7 +857,35 @@ def _build_global_features(analysis: RequestAnalysis) -> np.ndarray:
 
 
 def _build_path_features(analysis: RequestAnalysis) -> np.ndarray:
-    total_slots = analysis.config.num_spectrum_resources
+    features = _build_grid_path_features(analysis)
+    segments = analysis.config.start_segments
+    if len(segments) > 1:
+        # Replace the features of the common free blocks, computed over the whole slot
+        # axis, by the mean over the cores.
+        first = PATH_FEATURE_NAMES.index("path_common_free_ratio")
+        for path_index in range(len(analysis.paths)):
+            by_segment = [
+                np.array(
+                    [
+                        runs.summary.total_free / segment.num_slots,
+                        runs.summary.largest / segment.num_slots,
+                        runs.summary.count / max(1, math.ceil(segment.num_slots / 2)),
+                        runs.summary.entropy,
+                    ]
+                )
+                for segment, runs in zip(
+                    segments,
+                    _analyze_free_mask_by_segment(
+                        analysis.common_free_masks[path_index, :], segments
+                    ),
+                )
+            ]
+            features[path_index, first : first + 4] = _combine_segments(by_segment, segments)
+    return features
+
+
+def _build_grid_path_features(analysis: RequestAnalysis) -> np.ndarray:
+    total_slots = analysis.config.num_start_slots
     if _build_path_features_kernel is not None:
         max_length = max((path.length_km for path in analysis.paths), default=1.0)
         max_hops = max((path.hops for path in analysis.paths), default=1)
@@ -827,6 +976,25 @@ def _build_path_features(analysis: RequestAnalysis) -> np.ndarray:
 
 
 def _build_path_mod_features(analysis: RequestAnalysis) -> np.ndarray:
+    features = _build_grid_path_mod_features(analysis)
+    segments = analysis.config.start_segments
+    if len(segments) > 1:
+        # A lightpath takes slots of one core, and an empty network has fewer start slots
+        # with several cores than with one grid as long as all of them: refer the slots to
+        # one core, and the ratios of candidates to the starts of an empty network.
+        total_slots = analysis.config.num_start_slots
+        required = analysis.required_slots_by_path_mod.astype(np.int64)
+        features[:, :, 0] *= len(segments)
+        grid_starts = np.maximum(1, total_slots - required + 1)
+        core_starts = np.maximum(
+            1, sum(np.maximum(0, segment.num_slots - required + 1) for segment in segments)
+        )
+        ratios = features[:, :, 1:3] * (grid_starts / core_starts)[:, :, None]
+        features[:, :, 1:3] = np.minimum(ratios, 1.0)
+    return features
+
+
+def _build_grid_path_mod_features(analysis: RequestAnalysis) -> np.ndarray:
     if _build_path_mod_features_kernel is not None:
         return _build_path_mod_features_kernel(
             analysis.resource_valid_starts.view(np.uint8),
@@ -922,22 +1090,54 @@ def _build_path_mod_features(analysis: RequestAnalysis) -> np.ndarray:
 
 
 def _build_path_slot_features(analysis: RequestAnalysis) -> np.ndarray:
-    if _build_path_slot_features_kernel is not None:
-        return _build_path_slot_features_kernel(
-            analysis.common_free_masks.view(np.uint8),
-            analysis.resource_valid_starts.view(np.uint8),
-            analysis.qot_valid_starts.view(np.uint8),
+    segments = analysis.config.start_segments
+    if len(segments) == 1:
+        return _build_grid_path_slot_features(
+            analysis.common_free_masks,
+            analysis.resource_valid_starts,
+            analysis.qot_valid_starts,
             analysis.osnr_margin_by_start,
             analysis.nli_share_by_start,
+        )
+    # Core by core, so that no free block spans two cores. Lengths are relative to a core.
+    return np.concatenate(
+        [
+            _build_grid_path_slot_features(
+                analysis.common_free_masks[:, segment.slots],
+                analysis.resource_valid_starts[:, :, segment.slots],
+                analysis.qot_valid_starts[:, :, segment.slots],
+                analysis.osnr_margin_by_start[:, :, segment.slots],
+                analysis.nli_share_by_start[:, :, segment.slots],
+            )
+            for segment in segments
+        ],
+        axis=1,
+    )
+
+
+def _build_grid_path_slot_features(
+    common_free_masks: np.ndarray,
+    resource_valid_starts: np.ndarray,
+    qot_valid_starts: np.ndarray,
+    osnr_margin_by_start: np.ndarray,
+    nli_share_by_start: np.ndarray,
+) -> np.ndarray:
+    if _build_path_slot_features_kernel is not None:
+        return _build_path_slot_features_kernel(
+            common_free_masks.view(np.uint8),
+            resource_valid_starts.view(np.uint8),
+            qot_valid_starts.view(np.uint8),
+            osnr_margin_by_start,
+            nli_share_by_start,
             5,
         )
 
-    path_count, total_slots = analysis.common_free_masks.shape
+    path_count, total_slots = common_free_masks.shape
     result = np.zeros((path_count, total_slots, len(PATH_SLOT_FEATURE_NAMES)), dtype=np.float32)
-    modulation_count = analysis.resource_valid_starts.shape[1]
+    modulation_count = resource_valid_starts.shape[1]
 
     for path_index in range(path_count):
-        common_free_mask = analysis.common_free_masks[path_index, :]
+        common_free_mask = common_free_masks[path_index, :]
         block_length_norm, left_span_norm, right_span_norm = _slot_block_vectors(common_free_mask)
         local_fragmentation = _local_fragmentation(common_free_mask)
         for slot_index in range(total_slots):
@@ -954,18 +1154,20 @@ def _build_path_slot_features(analysis: RequestAnalysis) -> np.ndarray:
             best_margin_found = False
 
             for modulation_offset in range(modulation_count):
-                if analysis.resource_valid_starts[path_index, modulation_offset, slot_index]:
+                if resource_valid_starts[path_index, modulation_offset, slot_index]:
                     has_resource_candidate = True
-                if not analysis.qot_valid_starts[path_index, modulation_offset, slot_index]:
+                if not qot_valid_starts[path_index, modulation_offset, slot_index]:
                     continue
                 has_qot_candidate = True
-                margin = float(analysis.osnr_margin_by_start[path_index, modulation_offset, slot_index])
+                margin = float(osnr_margin_by_start[path_index, modulation_offset, slot_index])
                 if math.isnan(margin):
                     continue
                 if not best_margin_found or margin > best_margin:
                     best_margin_found = True
                     best_margin = margin
-                    best_slot_nli = float(analysis.nli_share_by_start[path_index, modulation_offset, slot_index])
+                    best_slot_nli = float(
+                        nli_share_by_start[path_index, modulation_offset, slot_index]
+                    )
 
             result[path_index, slot_index, 5] = 1.0 if has_resource_candidate else 0.0
             result[path_index, slot_index, 6] = 1.0 if has_qot_candidate else 0.0

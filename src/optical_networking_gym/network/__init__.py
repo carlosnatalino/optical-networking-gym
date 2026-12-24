@@ -11,6 +11,7 @@ if TYPE_CHECKING:
     from .allocation import (
         available_slots_for_path,
         build_first_fit_allocation,
+        candidate_start_indices,
         candidate_starts,
         compute_required_slots,
         occupied_slot_range,
@@ -43,6 +44,7 @@ _EXPORTS: dict[str, tuple[str, str]] = {
     "TopologyModel": (".topology", "TopologyModel"),
     "available_slots_for_path": (".allocation", "available_slots_for_path"),
     "build_first_fit_allocation": (".allocation", "build_first_fit_allocation"),
+    "candidate_start_indices": (".allocation", "candidate_start_indices"),
     "candidate_starts": (".allocation", "candidate_starts"),
     "compute_required_slots": (".allocation", "compute_required_slots"),
     "occupied_slot_range": (".allocation", "occupied_slot_range"),
@@ -67,6 +69,7 @@ __all__ = [
     "TopologyModel",
     "available_slots_for_path",
     "build_first_fit_allocation",
+    "candidate_start_indices",
     "candidate_starts",
     "compute_required_slots",
     "occupied_slot_range",

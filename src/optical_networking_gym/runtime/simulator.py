@@ -15,6 +15,7 @@ from optical_networking_gym.contracts import (
 from optical_networking_gym.features.action_mask import ActionMask
 from optical_networking_gym.features.observation import Observation
 from optical_networking_gym.instrumentation.traces import write_step_trace_jsonl
+from optical_networking_gym.network.allocation import core_path_at
 from optical_networking_gym.network.topology import SpanUpdate, TopologyModel
 from optical_networking_gym.optical.qot_engine import QoTEngine
 from optical_networking_gym.features.reward_function import RewardFunction
@@ -404,6 +405,13 @@ class Simulator:
                 blocked_qot += 1
             elif status == "rejected_by_agent":
                 rejected_by_agent += 1
+        # Only traces of multi-core networks tell the cores, so that the format of the
+        # others does not change. Their slot arrays hold the cores one after the other.
+        multicore_header: dict[str, object] = (
+            {"num_cores": self.config.num_cores, "core_switching": self.config.core_switching}
+            if self.config.num_cores > 1
+            else {}
+        )
         trace_payload: dict[str, object] = {
             "header": {
                 "record_type": "trace_header",
@@ -418,6 +426,7 @@ class Simulator:
                 "seed": self.config.seed,
                 "table_id": self._trace_table_id(),
                 "captured_requests": self._trace_captured_request_count(),
+                **multicore_header,
             },
             "steps": tuple(self._captured_trace_steps),
             "footer": {
@@ -485,7 +494,7 @@ class Simulator:
         }
 
     def _trace_active_service_payload(self, service: ActiveService) -> dict[str, object]:
-        return {
+        payload: dict[str, object] = {
             "service_id": int(service.service_id),
             "source_id": int(service.request.source_id),
             "destination_id": int(service.request.destination_id),
@@ -504,6 +513,9 @@ class Simulator:
             # direct arrival+holding sum, not the scheduled queue value.
             "release_time": self._trace_float(service.request.arrival_time + service.request.holding_time),
         }
+        if self.config.num_cores > 1:
+            payload["cores"] = [int(core) for core in service.cores]
+        return payload
 
     def _trace_state_snapshot(self) -> dict[str, object]:
         if self.state is None:
@@ -603,9 +615,9 @@ class Simulator:
                 service_slot_start=decoded_action.initial_slot,
                 service_num_slots=service_num_slots,
             )
-            occupied_slot_end_exclusive = decoded_action.initial_slot + service_num_slots
-            if occupied_slot_end_exclusive < self.config.num_spectrum_resources:
-                occupied_slot_end_exclusive += 1
+            occupied_slot_end_exclusive = self.config.occupied_slot_end(
+                decoded_action.initial_slot, service_num_slots
+            )
             candidate_payload = {
                 "path_k": int(path.k),
                 "path_node_names": [str(name) for name in path.node_names],
@@ -621,7 +633,15 @@ class Simulator:
                 "bandwidth": self._trace_float(candidate.bandwidth),
                 "launch_power": self._trace_float(candidate.launch_power),
             }
-            if self.config.qot_constraint != "DIST":
+            # The multi-core model needs a lightpath that fits in the grid of a core.
+            evaluable = self.config.num_cores == 1 or bool(
+                analysis.resource_valid_starts[
+                    decoded_action.path_index,
+                    decoded_action.modulation_offset,
+                    decoded_action.initial_slot,
+                ]
+            )
+            if self.config.qot_constraint != "DIST" and evaluable:
                 qot_result = self.qot_engine.evaluate_candidate(self.state, candidate) if self.state is not None else None
                 if qot_result is not None:
                     trace_candidate_qot = {
@@ -649,11 +669,7 @@ class Simulator:
             impacted_ids: set[int] = set()
             for released_service in released:
                 impacted_ids.update(
-                    self.qot_engine.impacted_service_ids(
-                        self.state,
-                        released_service.path,
-                        exclude_service_id=released_service.service_id,
-                    )
+                    self.qot_engine.services_impacted_by(self.state, released_service)
                 )
             if impacted_ids:
                 disrupted_services, dropped_qot = self._refresh_impacted_services(tuple(sorted(impacted_ids)))
@@ -736,9 +752,12 @@ class Simulator:
         modulation = self.config.modulations[modulation_index]
         service_num_slots = int(analysis.required_slots_by_path_mod[decoded.path_index, decoded.modulation_offset])
         occupied_slot_start = decoded.initial_slot
-        occupied_slot_end_exclusive = decoded.initial_slot + service_num_slots
-        if occupied_slot_end_exclusive < self.config.num_spectrum_resources:
-            occupied_slot_end_exclusive += 1
+        occupied_slot_end_exclusive = self.config.occupied_slot_end(
+            decoded.initial_slot, service_num_slots
+        )
+        cores: tuple[int, ...] | None = None
+        if self.config.num_cores > 1:
+            cores = core_path_at(self.state, path, decoded.initial_slot, service_num_slots)
 
         allocation = Allocation.accept(
             path_index=decoded.path_index,
@@ -747,6 +766,7 @@ class Simulator:
             service_num_slots=service_num_slots,
             occupied_slot_start=occupied_slot_start,
             occupied_slot_end_exclusive=occupied_slot_end_exclusive,
+            cores=cores,
         )
 
         candidate = self.qot_engine.build_candidate(
@@ -755,16 +775,19 @@ class Simulator:
             modulation=modulation,
             service_slot_start=decoded.initial_slot,
             service_num_slots=service_num_slots,
+            cores=cores,
         )
         if self.config.qot_constraint == "DIST":
             osnr = 0.0
             ase = 0.0
             nli = 0.0
+            xt_db = self.qot_engine.candidate_xt_db(self.state, candidate)
         else:
             qot_result = self.qot_engine.evaluate_candidate(self.state, candidate)
             osnr = qot_result.osnr
             ase = qot_result.ase
             nli = qot_result.nli
+            xt_db = qot_result.xt_db
 
         self.state.apply_provision(
             request=request,
@@ -777,26 +800,20 @@ class Simulator:
             center_frequency=candidate.center_frequency,
             bandwidth=candidate.bandwidth,
             launch_power=candidate.launch_power,
+            cores=cores,
         )
         self.state.apply_qot_updates(
-            {request.service_id: {"osnr": osnr, "ase": ase, "nli": nli}}
+            {request.service_id: {"osnr": osnr, "ase": ase, "nli": nli, "xt_db": xt_db}}
         )
         provisioned_service = self.state.active_services_by_id[request.service_id]
         provisioned_service.established_osnr = float(osnr)
-        provisioned_service.shared_link_service_count_at_establishment = int(
-            len(self.qot_engine.impacted_service_ids(self.state, path, exclude_service_id=request.service_id))
-        )
+        impacted_ids = self.qot_engine.services_impacted_by(self.state, provisioned_service)
+        provisioned_service.shared_link_service_count_at_establishment = len(impacted_ids)
 
         disrupted_services = 0
         dropped_qot = 0
-        if self.config.measure_disruptions:
-            impacted_ids = self.qot_engine.impacted_service_ids(
-                self.state,
-                path,
-                exclude_service_id=request.service_id,
-            )
-            if impacted_ids:
-                disrupted_services, dropped_qot = self._refresh_impacted_services(tuple(sorted(impacted_ids)))
+        if self.config.measure_disruptions and impacted_ids:
+            disrupted_services, dropped_qot = self._refresh_impacted_services(impacted_ids)
 
         transition = StepTransition.accept(
             request=request,
@@ -811,6 +828,7 @@ class Simulator:
             fragmentation_route_cuts=self._fragmentation_route_cuts(analysis, decoded.path_index),
             fragmentation_route_rss=self._fragmentation_route_rss(analysis, decoded.path_index),
             mask=current_mask,
+            xt_db=xt_db,
         )
         return transition
 
@@ -843,10 +861,10 @@ class Simulator:
                 modulation = service.modulation
                 if modulation is None:
                     continue
-                threshold = modulation.minimum_osnr + self.config.margin
-                if update.osnr >= threshold or update.service_id in self._disrupted_service_ids:
+                margin = self.qot_engine.service_margin_db(modulation, update)
+                if margin >= 0.0 or update.service_id in self._disrupted_service_ids:
                     continue
-                candidate_failures.append((float(update.osnr - threshold), int(update.service_id)))
+                candidate_failures.append((float(margin), int(update.service_id)))
 
             if not candidate_failures:
                 break
@@ -869,11 +887,7 @@ class Simulator:
                 if service_id != selected_service_id and service_id in self.state.active_services_by_id
             }
             release_impacted_ids = set(
-                self.qot_engine.impacted_service_ids(
-                    self.state,
-                    selected_service.path,
-                    exclude_service_id=selected_service_id,
-                )
+                self.qot_engine.services_impacted_by(self.state, selected_service)
             )
             pending_ids = tuple(
                 sorted(

@@ -3,8 +3,22 @@ import numpy as np
 cimport numpy as cnp
 
 
-def candidate_starts_array(cnp.ndarray available_slots, int required_slots):
+def candidate_starts_array(
+    cnp.ndarray available_slots, int required_slots, object segment_ends=None
+):
+    """Start slots at which ``required_slots`` free slots and a guard slot fit, in
+    increasing order. A block that reaches the end of the grid needs no guard slot.
+
+    ``segment_ends`` holds the increasing ends (exclusive) of the parts of the grid that
+    a block cannot leave, such as the cores of a fibre; the last one is the end of the
+    grid. Each of them counts as the end of a grid. ``None``: one part.
+    """
     cdef cnp.ndarray[cnp.npy_bool, ndim=1] free_slots
+    cdef cnp.ndarray[cnp.int32_t, ndim=1] ends = None
+    cdef Py_ssize_t segment_count = 1
+    cdef Py_ssize_t segment_index
+    cdef Py_ssize_t segment_start = 0
+    cdef Py_ssize_t segment_end
     cdef Py_ssize_t total_slots
     cdef Py_ssize_t slot_index
     cdef Py_ssize_t run_start = -1
@@ -25,37 +39,46 @@ def candidate_starts_array(cnp.ndarray available_slots, int required_slots):
         raise ValueError("available_slots must be a 1D array")
 
     total_slots = free_slots.shape[0]
+    if segment_ends is not None:
+        ends = np.asarray(segment_ends, dtype=np.int32)
+        segment_count = ends.shape[0]
+        if segment_count == 0 or ends[segment_count - 1] != total_slots:
+            raise ValueError("the last segment must end at the end of the grid")
     buffer = <int*>malloc(total_slots * sizeof(int))
     if buffer == NULL:
         raise MemoryError()
 
     try:
-        for slot_index in range(total_slots):
-            if free_slots[slot_index]:
-                if run_start < 0:
-                    run_start = slot_index
-                continue
+        for segment_index in range(segment_count):
+            segment_end = total_slots if ends is None else ends[segment_index]
+            for slot_index in range(segment_start, segment_end):
+                if free_slots[slot_index]:
+                    if run_start < 0:
+                        run_start = slot_index
+                    continue
+
+                if run_start >= 0:
+                    block_end = slot_index
+                    block_length = block_end - run_start
+                    min_block_length = required_slots + 1
+                    if block_length >= min_block_length:
+                        last_candidate = block_end - min_block_length
+                        for candidate_index in range(run_start, last_candidate + 1):
+                            buffer[candidate_count] = <int>candidate_index
+                            candidate_count += 1
+                    run_start = -1
 
             if run_start >= 0:
-                block_end = slot_index
+                block_end = segment_end
                 block_length = block_end - run_start
-                min_block_length = required_slots + 1
+                min_block_length = required_slots
                 if block_length >= min_block_length:
                     last_candidate = block_end - min_block_length
                     for candidate_index in range(run_start, last_candidate + 1):
                         buffer[candidate_count] = <int>candidate_index
                         candidate_count += 1
                 run_start = -1
-
-        if run_start >= 0:
-            block_end = total_slots
-            block_length = block_end - run_start
-            min_block_length = required_slots
-            if block_length >= min_block_length:
-                last_candidate = block_end - min_block_length
-                for candidate_index in range(run_start, last_candidate + 1):
-                    buffer[candidate_count] = <int>candidate_index
-                    candidate_count += 1
+            segment_start = segment_end
 
         result = np.empty(candidate_count, dtype=np.int32)
         for slot_index in range(candidate_count):

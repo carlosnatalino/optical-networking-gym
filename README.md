@@ -73,6 +73,26 @@ noise_figure_db=...)])`), keeping the traffic state. See
 [docs/docs/physical_layer.md](docs/docs/physical_layer.md) and
 `examples/heuristics/network_aging.py`.
 
+## Multi-core fibres
+
+A scenario with a multi-core fibre simulates space-division multiplexing. The number
+of cores is enough: `multicore_fibre=7` is a hexagonal 7-core fibre with a documented
+default for the crosstalk between adjacent cores, which adds to the noise of every
+lightpath as the lightpaths around it come and go. The presets `nobel_eu_multicore_4`,
+`_7` and `_19`, `nsfnet_multicore_7` and `nsfnet_teng_2024_3core`, `_7core` and
+`_12core` are ready to use:
+
+```python
+from optical_networking_gym import make_env
+
+env = make_env(scenario="jocn_benchmark", multicore_fibre=7)
+```
+
+See [docs/docs/multicore.md](docs/docs/multicore.md) for the model, the fibre presets,
+core continuity and core switching, the validation and the limitations, and
+`examples/multicore/` for the crosstalk of a line, blocking versus load, and the kernel
+benchmark.
+
 ## Development
 
 See [DEVELOPMENT.md](DEVELOPMENT.md).

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 
 import numpy as np
 
@@ -22,6 +23,8 @@ class StepTransition:
     fragmentation_route_cuts: float = 0.0
     fragmentation_route_rss: float = 0.0
     mask: np.ndarray | None = None
+    # Inter-core crosstalk of the new lightpath (dB), -inf without any.
+    xt_db: float = -math.inf
 
     @classmethod
     def accept(
@@ -39,6 +42,7 @@ class StepTransition:
         fragmentation_route_cuts: float = 0.0,
         fragmentation_route_rss: float = 0.0,
         mask: np.ndarray | None = None,
+        xt_db: float = -math.inf,
     ) -> "StepTransition":
         if not allocation.accepted:
             raise ValueError("accepted transitions require an accepted allocation")
@@ -55,6 +59,7 @@ class StepTransition:
             fragmentation_route_cuts=fragmentation_route_cuts,
             fragmentation_route_rss=fragmentation_route_rss,
             mask=mask,
+            xt_db=xt_db,
         )
 
     @property
