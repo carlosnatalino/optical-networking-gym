@@ -89,3 +89,18 @@ After that, we can accept pull requests.
 # Maintainers
 
 - Carlos Natalino <carlos.natalino@chalmers.se>
+
+# License
+
+Optical Networking Gym is licensed under the [MIT License](LICENSE).
+
+Material that comes from [GNPy](https://github.com/Telecominfraproject/oopt-gnpy)
+keeps GNPy's BSD 3-Clause License, reproduced in
+[`tests/data/gnpy/LICENSE-gnpy`](tests/data/gnpy/LICENSE-gnpy):
+
+- the example equipment files under `tests/data/gnpy/` (test data, unmodified
+  copies);
+- the amplifier noise-figure models in
+  `src/optical_networking_gym/network/equipment.py`, which are ported from GNPy;
+- `examples/topologies/coronet_tapi_topology_context.json`, which is GNPy's
+  CORONET CONUS example topology converted to a T-API topology context.

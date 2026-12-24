@@ -203,6 +203,6 @@ After completing the installation steps, you're ready to develop and run simulat
 
 ## 12. License and Credits
 
-**Optical Networking Gym** is licensed under the [MIT License](https://github.com/carlosnatalino/optical-networking-gym/blob/main/LICENSE). We extend our gratitude to all contributors and the open-source community for their support and contributions.
+**Optical Networking Gym** is licensed under the [MIT License](https://github.com/carlosnatalino/optical-networking-gym/blob/main/LICENSE). Material that comes from [GNPy](https://github.com/Telecominfraproject/oopt-gnpy) keeps GNPy's [BSD 3-Clause License](https://github.com/carlosnatalino/optical-networking-gym/blob/main/tests/data/gnpy/LICENSE-gnpy): the example equipment files used by the tests, the amplifier noise-figure models ported in `network/equipment.py`, and the CORONET CONUS example topology. We extend our gratitude to all contributors and the open-source community for their support and contributions.
 
 ---
