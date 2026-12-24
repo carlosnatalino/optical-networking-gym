@@ -7,6 +7,11 @@ closed-form GN model with a modulation-format correction (see
 kernel `optical/kernels/qot_kernel.pyx`, and its pure-Python twin
 `qot_kernel.py` has the same API.
 
+This page describes the single-band model, with constant fibre parameters.
+Scenarios with a band plan (C+L, C+L+S) use the model of
+[multiband.md](multiband.md), with Raman scattering between the channels,
+frequency-dependent fibre parameters, and noise figure and launch power per band.
+
 ## Undirected model
 
 Lightpaths are bidirectional: a lightpath reserves its slots on every link of
@@ -293,6 +298,12 @@ paths, formats (`modulation_indices`), slots (`required_slots_by_path_mod`,
 candidate (`gsnr_db_by_start`, float32 precision). These are the QoT queries of
 the RMSA. The hook is only wired when a subclass overrides it.
 `Simulator.last_transition` holds the most recent step outcome.
+
+`QoTEngine.first_feasible_start(state=, service_id=, path=, modulation=,
+service_num_slots=, candidate_starts=, launch_power=None)` returns the first of
+the candidate start slots that meets the GSNR threshold, or `None`. It evaluates
+them one by one and stops at the first feasible one, for policies that do not
+need the QoT of every slot.
 
 `heuristics.select_heuristic_action(name, env, info)` selects an action with a
 heuristic given by name (`HEURISTIC_NAMES` lists them).

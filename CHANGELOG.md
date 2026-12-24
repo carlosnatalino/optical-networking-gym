@@ -4,6 +4,37 @@
 
 ### Added
 
+- Multi-band networks (C+L, C+L+S and custom plans). `ScenarioConfig.band_plan`
+  takes a `BandPlan`: bands on one uniform slot grid, separated by guard gaps that
+  are never allocated, each with its noise figure, launch-power offset and tilt.
+  A band plan selects a new QoT model with inter-channel stimulated Raman
+  scattering (solved numerically once per link state) and frequency-dependent
+  loss, dispersion and nonlinearity (`FibreModel`, `RamanGainSpectrum`), with the
+  CFM2 or no modulation-format correction. The NLI kernel extends the closed form
+  used so far with two moments of the power profile; this reduction was derived
+  for this project and is validated against CFM5, the UCL closed form, a numerical
+  integration, published split-step results and GNPy (`docs/docs/multiband.md`,
+  `optical/reference_models.py`). Further options: `link_loading="full"`
+  (noise-loaded links, GSNR independent of the traffic),
+  `loading_channel_bandwidth`, `launch_power_reference_bandwidth` (constant power
+  density) and `fibre`. Unsupported options (`nli_interferer_psd="cut"`, the
+  `"egn_xci"` correction, gain ripple, the O and E bands) raise `ValueError`.
+  Scenarios without a band plan give bit-identical results.
+- `MultibandQoTEngine` and `make_qot_engine(config, topology)`, which returns the
+  engine a scenario needs. `QoTEngine` refuses a scenario with a band plan.
+- Presets `nobel_eu_multiband_c`, `nobel_eu_multiband_cl`,
+  `nobel_eu_multiband_cls` and `nobel_eu_multiband_cls_wide`. `build_scenario`
+  derives the slot grid from a `band_plan` override.
+- Band-aware first fit, `select_band_first_fit_action` and
+  `select_band_first_fit_decision`, registered as `band_first_fit` (C, L, S),
+  `band_first_fit_lcs`, `band_first_fit_slc` and `band_first_fit_best_gsnr`. With
+  `mask_mode=RESOURCE_ONLY` it evaluates the GSNR lazily, through the new
+  `QoTEngine.first_feasible_start`.
+- `spectrum_metrics(state)`: utilisation and fragmentation of the network and of
+  every band. Guard gaps count neither as occupied nor as free, and band
+  boundaries do not count as fragmentation, here and in the request analysis.
+- `examples/multiband/`: `gsnr_profile.py`, `load_sweep.py` and
+  `kernel_benchmark.py`.
 - `TopologyModel.from_file` reads `.json` files as a T-API topology context
   (`tapi-topology:topology-context`, optionally wrapped in
   `tapi-common:context`). Each ROADM becomes a node (named without the

@@ -76,6 +76,25 @@ noise_figure_db=...)])`), keeping the traffic state. See
 [docs/docs/physical_layer.md](docs/docs/physical_layer.md) and
 `examples/heuristics/network_aging.py`.
 
+## Multi-band networks
+
+A scenario with a band plan simulates a C+L or C+L+S network
+(`BandPlan.c_l()`, `BandPlan.c_l_s()`, `BandPlan.c_l_s_wide()`, or your own):
+lightpaths stay inside one band, and the QoT model includes inter-channel
+stimulated Raman scattering, frequency-dependent fibre parameters, and noise
+figure and launch power per band. The presets `nobel_eu_multiband_c`, `_cl`,
+`_cls` and `_cls_wide` are ready to use:
+
+```python
+from optical_networking_gym import make_env
+
+env = make_env(scenario="nobel_eu_multiband_cl")
+```
+
+See [docs/docs/multiband.md](docs/docs/multiband.md) for the model, its
+validation and its limitations, and `examples/multiband/` for the GSNR profile of
+a line, blocking versus load, and the kernel benchmark.
+
 ## Development
 
 See [DEVELOPMENT.md](DEVELOPMENT.md).

@@ -7,12 +7,12 @@ import math
 import numpy as np
 
 from optical_networking_gym.contracts import CandidateRewardMetrics, MaskMode, ServiceRequest
+from optical_networking_gym.config.band_plan import BandPlan
 from optical_networking_gym.config.scenario import ScenarioConfig
 from optical_networking_gym.runtime.runtime_state import RuntimeState
-from optical_networking_gym.network.allocation import compute_required_slots
+from optical_networking_gym.network.allocation import candidate_start_indices, compute_required_slots
 from optical_networking_gym.network.topology import PathRecord, TopologyModel
-from optical_networking_gym.optical.kernels.allocation_kernel import candidate_starts_array
-from optical_networking_gym.optical.qot_engine import QoTEngine, _PreparedCandidateSummaryInputs
+from optical_networking_gym.optical.qot_engine import QoTEngine, _PreparedPathInputs
 
 try:
     from optical_networking_gym.runtime import _request_analysis_kernels as _request_analysis_kernels_module
@@ -376,13 +376,19 @@ class RequestAnalysisEngine:
         # arrays and the observation features need the full one).
         lean = self.config.analysis_detail == "resources" and not include_inspection
         total_slots = self.config.num_spectrum_resources
+        # Guard gaps between bands are neither free nor occupied: they are left
+        # out of every ratio, and the free blocks are analysed band by band.
+        band_plan = self.config.band_plan
+        usable_slots = self.config.num_usable_slots
         max_paths = self.config.k_paths
         full_modulation_count = len(self.config.modulations)
         selected_count = self.config.resolved_modulations_to_consider
-        block_count_scale = max(1, math.ceil(total_slots / 2))
-        free_slots_ratio = float(np.count_nonzero(state.slot_allocation == -1)) / state.slot_allocation.size
+        block_count_scale = max(1, math.ceil(usable_slots / 2))
+        free_slots_ratio = float(np.count_nonzero(state.slot_allocation == -1)) / (
+            state.slot_allocation.shape[0] * usable_slots
+        )
         active_services_norm = min(
-            len(state.active_services_by_id) / max(1, self.topology.link_count * self.config.num_spectrum_resources),
+            len(state.active_services_by_id) / max(1, self.topology.link_count * usable_slots),
             1.0,
         )
         required_slots_by_modulation = np.asarray(
@@ -401,9 +407,9 @@ class RequestAnalysisEngine:
         link_metrics: np.ndarray | None = None
         mean_link_entropy = 0.0
         if not lean:
-            link_metrics = _build_link_metrics(state, self.topology, total_slots)
+            link_metrics = _build_link_metrics(state.slot_allocation, total_slots, band_plan)
             mean_link_entropy = float(link_metrics[:, 1].mean()) if link_metrics.size else 0.0
-        path_free_runs: list[_FreeRunAnalysis] = []
+        path_free_runs: list[tuple[_FreeRunAnalysis, ...]] = []  # one entry per band
 
         for path_index, path in enumerate(paths):
             if not path.link_ids:
@@ -414,7 +420,7 @@ class RequestAnalysisEngine:
                     axis=0,
                 )
             if not lean:
-                path_free_runs.append(_analyze_free_mask(common_free_masks[path_index, :]))
+                path_free_runs.append(_analyze_free_mask_by_band(common_free_masks[path_index, :], band_plan))
 
         # The work arrays have k_paths rows even when the request has fewer
         # paths, so selecting the formats yields the final (padded) shape: the
@@ -431,7 +437,7 @@ class RequestAnalysisEngine:
         fragmentation_damage_largest_block_full = np.zeros(work_shape, dtype=np.float32)
 
         request_launch_power = self.qot_engine.launch_power_for(request)
-        prepared_qot_inputs_by_path: list[_PreparedCandidateSummaryInputs | None] = []
+        prepared_qot_inputs_by_path: list[_PreparedPathInputs | None] = []
         for path in paths:
             if self.config.mask_mode is MaskMode.RESOURCE_ONLY or self.config.qot_constraint == "DIST":
                 prepared_qot_inputs_by_path.append(None)
@@ -451,7 +457,7 @@ class RequestAnalysisEngine:
                 if required_slots > total_slots:
                     continue
 
-                candidate_indices = candidate_starts_array(free_mask, required_slots)
+                candidate_indices = candidate_start_indices(free_mask, required_slots, band_plan)
                 if candidate_indices.size == 0:
                     continue
                 resource_valid_full[path_index, modulation_index, candidate_indices] = True
@@ -460,12 +466,13 @@ class RequestAnalysisEngine:
                     (
                         fragmentation_damage_num_blocks_full[path_index, modulation_index, candidate_indices],
                         fragmentation_damage_largest_block_full[path_index, modulation_index, candidate_indices],
-                    ) = _fragmentation_damage_by_candidates(
-                        free_runs=path_free_runs[path_index],
+                    ) = _fragmentation_damage(
+                        free_runs_by_band=path_free_runs[path_index],
                         candidate_indices=candidate_indices,
                         service_num_slots=required_slots,
                         total_slots=total_slots,
                         block_count_scale=block_count_scale,
+                        band_plan=band_plan,
                     )
 
                 if self.config.mask_mode is MaskMode.RESOURCE_ONLY:
@@ -593,6 +600,64 @@ class RequestAnalysisEngine:
         )
 
 
+def _combine_bands(values_by_band: list[np.ndarray], band_plan: BandPlan) -> np.ndarray:
+    """Mean of per-band metrics, weighted by the number of slots of the bands.
+
+    Each metric is computed inside a band, so the band boundaries of an empty
+    network do not count as fragmentation. For the utilisation the result is
+    exactly the occupied share of the usable slots.
+    """
+    weights = [band.num_slots / band_plan.num_usable_slots for band in band_plan.bands]
+    return np.asarray(
+        sum(weight * values.astype(np.float64) for weight, values in zip(weights, values_by_band))
+    )
+
+
+def _analyze_free_mask_by_band(
+    free_mask: np.ndarray, band_plan: BandPlan | None
+) -> tuple[_FreeRunAnalysis, ...]:
+    """Free blocks of a path, one analysis per band (one for the whole grid
+    without a band plan)."""
+    if band_plan is None:
+        return (_analyze_free_mask(free_mask),)
+    return tuple(_analyze_free_mask(free_mask[band.slots]) for band in band_plan.bands)
+
+
+def _fragmentation_damage(
+    *,
+    free_runs_by_band: tuple[_FreeRunAnalysis, ...],
+    candidate_indices: np.ndarray,
+    service_num_slots: int,
+    total_slots: int,
+    block_count_scale: int,
+    band_plan: BandPlan | None,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Fragmentation damage of every candidate, evaluated inside its band and
+    normalised by the usable spectrum."""
+    if band_plan is None:
+        return _fragmentation_damage_by_candidates(
+            free_runs=free_runs_by_band[0],
+            candidate_indices=candidate_indices,
+            service_num_slots=service_num_slots,
+            total_slots=total_slots,
+            block_count_scale=block_count_scale,
+        )
+    parts = []
+    for band, free_runs in zip(band_plan.bands, free_runs_by_band):
+        first, last = np.searchsorted(candidate_indices, (band.slot_start, band.slot_end))
+        parts.append(
+            _fragmentation_damage_by_candidates(
+                free_runs=free_runs,
+                candidate_indices=candidate_indices[first:last] - np.int32(band.slot_start),
+                service_num_slots=service_num_slots,
+                total_slots=band.num_slots,
+                block_count_scale=block_count_scale,
+                largest_block_scale=band_plan.num_usable_slots,
+            )
+        )
+    return np.concatenate([part[0] for part in parts]), np.concatenate([part[1] for part in parts])
+
+
 def _fragmentation_damage_by_candidates(
     *,
     free_runs: _FreeRunAnalysis,
@@ -600,7 +665,10 @@ def _fragmentation_damage_by_candidates(
     service_num_slots: int,
     total_slots: int,
     block_count_scale: int,
+    largest_block_scale: int | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
+    if largest_block_scale is None:
+        largest_block_scale = total_slots
     if _fragmentation_damage_by_candidates_kernel is not None:
         return _fragmentation_damage_by_candidates_kernel(
             candidate_indices,
@@ -613,7 +681,7 @@ def _fragmentation_damage_by_candidates(
             service_num_slots,
             total_slots,
             float(block_count_scale),
-            float(total_slots),
+            float(largest_block_scale),
         )
 
     num_blocks_damage = np.zeros(candidate_indices.shape[0], dtype=np.float32)
@@ -641,7 +709,7 @@ def _fragmentation_damage_by_candidates(
         if post_count > summary_count:
             num_blocks_damage[offset] = (post_count - summary_count) / block_count_scale
         if summary_largest > post_largest:
-            largest_block_damage[offset] = (summary_largest - post_largest) / total_slots
+            largest_block_damage[offset] = (summary_largest - post_largest) / largest_block_scale
     return num_blocks_damage, largest_block_damage
 
 
@@ -670,15 +738,24 @@ def _modulation_window_from_max_feasible(
     return modulation_indices
 
 
-def _build_link_metrics(state: RuntimeState, topology: TopologyModel, total_slots: int) -> np.ndarray:
+def _build_link_metrics(
+    slot_allocation: np.ndarray, total_slots: int, band_plan: BandPlan | None = None
+) -> np.ndarray:
+    """Spectrum metrics of every link, one row per link: utilisation, entropy of
+    the free blocks, external fragmentation, compactness, number of free blocks
+    (normalised) and root of the sum of squares of the free blocks."""
+    if band_plan is not None:
+        by_band = _build_band_link_metrics(slot_allocation, band_plan)
+        return _combine_bands(by_band, band_plan).astype(np.float32)
     if _build_link_metrics_kernel is not None:
-        return _build_link_metrics_kernel(state.slot_allocation, total_slots)
+        return _build_link_metrics_kernel(slot_allocation, total_slots)
 
-    metrics = np.zeros((topology.link_count, 6), dtype=np.float32)
+    link_count = slot_allocation.shape[0]
+    metrics = np.zeros((link_count, 6), dtype=np.float32)
     max_block_count = max(1, math.ceil(total_slots / 2))
 
-    for link_id in range(topology.link_count):
-        slot_row = state.slot_allocation[link_id, :]
+    for link_id in range(link_count):
+        slot_row = slot_allocation[link_id, :]
         free_mask = slot_row == -1
         free_summary = _free_block_summary(free_mask)
         occupied_slots = 0
@@ -711,6 +788,13 @@ def _build_link_metrics(state: RuntimeState, topology: TopologyModel, total_slot
     return metrics
 
 
+def _build_band_link_metrics(slot_allocation: np.ndarray, band_plan: BandPlan) -> list[np.ndarray]:
+    """``_build_link_metrics`` of every band, taken as a grid of its own."""
+    return [
+        _build_link_metrics(slot_allocation[:, band.slots], band.num_slots) for band in band_plan.bands
+    ]
+
+
 def _build_global_features(analysis: RequestAnalysis) -> np.ndarray:
     if _build_global_features_kernel is not None:
         return _build_global_features_kernel(
@@ -736,6 +820,32 @@ def _build_global_features(analysis: RequestAnalysis) -> np.ndarray:
 
 
 def _build_path_features(analysis: RequestAnalysis) -> np.ndarray:
+    features = _build_grid_path_features(analysis)
+    band_plan = analysis.config.band_plan
+    if band_plan is not None:
+        # Replace the features of the common free blocks, computed over the whole
+        # grid, by the mean over the bands.
+        first = PATH_FEATURE_NAMES.index("path_common_free_ratio")
+        for path_index in range(len(analysis.paths)):
+            by_band = [
+                np.array(
+                    [
+                        runs.summary.total_free / band.num_slots,
+                        runs.summary.largest / band.num_slots,
+                        runs.summary.count / max(1, math.ceil(band.num_slots / 2)),
+                        runs.summary.entropy,
+                    ]
+                )
+                for band, runs in zip(
+                    band_plan.bands,
+                    _analyze_free_mask_by_band(analysis.common_free_masks[path_index, :], band_plan),
+                )
+            ]
+            features[path_index, first : first + 4] = _combine_bands(by_band, band_plan)
+    return features
+
+
+def _build_grid_path_features(analysis: RequestAnalysis) -> np.ndarray:
     total_slots = analysis.config.num_spectrum_resources
     if _build_path_features_kernel is not None:
         max_length = max((path.length_km for path in analysis.paths), default=1.0)
@@ -827,6 +937,23 @@ def _build_path_features(analysis: RequestAnalysis) -> np.ndarray:
 
 
 def _build_path_mod_features(analysis: RequestAnalysis) -> np.ndarray:
+    features = _build_grid_path_mod_features(analysis)
+    band_plan = analysis.config.band_plan
+    if band_plan is not None:
+        # The candidate ratios are relative to the starts available in an empty
+        # network, which has fewer of them with bands than on a plain grid.
+        total_slots = analysis.config.num_spectrum_resources
+        required = analysis.required_slots_by_path_mod.astype(np.int64)
+        grid_starts = np.maximum(1, total_slots - required + 1)
+        band_starts = np.maximum(
+            1, sum(np.maximum(0, band.num_slots - required + 1) for band in band_plan.bands)
+        )
+        ratios = features[:, :, 1:3] * (grid_starts / band_starts)[:, :, None]
+        features[:, :, 1:3] = np.minimum(ratios, 1.0)
+    return features
+
+
+def _build_grid_path_mod_features(analysis: RequestAnalysis) -> np.ndarray:
     if _build_path_mod_features_kernel is not None:
         return _build_path_mod_features_kernel(
             analysis.resource_valid_starts.view(np.uint8),

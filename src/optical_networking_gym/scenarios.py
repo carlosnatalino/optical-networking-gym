@@ -5,6 +5,11 @@ from dataclasses import fields, replace
 from itertools import product
 from typing import Any, cast
 
+from optical_networking_gym.config.band_plan import (
+    CORREIA_LAUNCH_POWER_DBM_C_L,
+    CORREIA_LAUNCH_POWER_DBM_C_L_S,
+    BandPlan,
+)
 from optical_networking_gym.config.scenario import ScenarioConfig
 from optical_networking_gym.contracts.modulation import Modulation
 from optical_networking_gym.defaults import (
@@ -55,6 +60,12 @@ def build_scenario(name: str, **overrides: Any) -> ScenarioConfig:
 
     config = builder()
     normalized = _normalize_overrides(overrides)
+    band_plan = normalized.get("band_plan")
+    if isinstance(band_plan, BandPlan):
+        # A band plan defines the slot grid of the scenario.
+        normalized.setdefault("num_spectrum_resources", band_plan.num_slots)
+        normalized.setdefault("frequency_start", band_plan.frequency_start)
+        normalized.setdefault("frequency_slot_bandwidth", band_plan.slot_bandwidth)
     if normalized and "traffic_source" not in normalized and normalized.keys() & _TRAFFIC_SOURCE_FIELDS:
         normalized["traffic_source"] = None
     for derived, grid_fields in _GRID_DERIVED_FIELDS.items():
@@ -247,6 +258,60 @@ def _jocn_benchmark() -> ScenarioConfig:
     )
 
 
+def _nobel_eu_multiband(name: str, band_plan: BandPlan, *, load: float) -> ScenarioConfig:
+    """nobel-eu with the multi-band QoT model (docs/docs/multiband.md).
+
+    The launch power is 0 dBm per 75 GHz plus the offsets of the band plan, at a
+    constant power density, so that wide and narrow lightpaths load the line
+    alike. Spans, paths and formats are those of ``jocn_benchmark``; the bit
+    rates are the higher ones that multi-band studies consider. The loads give a
+    request blocking of about 1 % with the ``band_first_fit`` heuristic.
+    """
+    return ScenarioConfig(
+        scenario_id=name,
+        topology_id="nobel-eu",
+        topology_dir=BUILTIN_TOPOLOGY_DIR,
+        k_paths=5,
+        num_spectrum_resources=band_plan.num_slots,
+        band_plan=band_plan,
+        episode_length=1_000,
+        max_span_length_km=80.0,
+        default_attenuation_db_per_km=0.2,
+        default_noise_figure_db=4.5,
+        bit_rates=(100, 200, 400),
+        load=load,
+        mean_holding_time=DEFAULT_MEAN_HOLDING_TIME,
+        launch_power_dbm=0.0,
+        launch_power_reference_bandwidth=75e9,
+        nli_interferer_psd="actual",
+        nli_modulation_correction="cfm2",
+        modulations=_jocn_modulations(),
+        modulations_to_consider=6,
+        seed=DEFAULT_SEED,
+    )
+
+
+def _nobel_eu_multiband_c() -> ScenarioConfig:
+    return _nobel_eu_multiband("nobel_eu_multiband_c", BandPlan.c(), load=250.0)
+
+
+def _nobel_eu_multiband_cl() -> ScenarioConfig:
+    plan = BandPlan.c_l().with_launch_power(CORREIA_LAUNCH_POWER_DBM_C_L)
+    return _nobel_eu_multiband("nobel_eu_multiband_cl", plan, load=550.0)
+
+
+def _nobel_eu_multiband_cls() -> ScenarioConfig:
+    plan = BandPlan.c_l_s().with_launch_power(CORREIA_LAUNCH_POWER_DBM_C_L_S)
+    return _nobel_eu_multiband("nobel_eu_multiband_cls", plan, load=800.0)
+
+
+def _nobel_eu_multiband_cls_wide() -> ScenarioConfig:
+    # Flat launch power, within the optimum range for this plan, -0.8 to 0.9 dBm
+    # per 75 GHz channel [Arpanaei_2025_SynergizingHyperAccelerated] (reference in
+    # config/band_plan.py).
+    return _nobel_eu_multiband("nobel_eu_multiband_cls_wide", BandPlan.c_l_s_wide(), load=1_050.0)
+
+
 _PRESETS = {
     "ring4_quickstart": _ring4_quickstart,
     "nobel_eu_baseline": _nobel_eu_baseline,
@@ -254,6 +319,10 @@ _PRESETS = {
     "nobel_eu_publication": _nobel_eu_publication,
     "nobel_eu_disruptions": _nobel_eu_disruptions,
     "jocn_benchmark": _jocn_benchmark,
+    "nobel_eu_multiband_c": _nobel_eu_multiband_c,
+    "nobel_eu_multiband_cl": _nobel_eu_multiband_cl,
+    "nobel_eu_multiband_cls": _nobel_eu_multiband_cls,
+    "nobel_eu_multiband_cls_wide": _nobel_eu_multiband_cls_wide,
 }
 
 

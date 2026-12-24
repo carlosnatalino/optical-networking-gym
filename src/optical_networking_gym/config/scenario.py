@@ -11,12 +11,22 @@ import numpy as np
 
 from optical_networking_gym.contracts.enums import MaskMode, RewardProfile, TrafficMode
 from optical_networking_gym.contracts.modulation import Modulation
+from optical_networking_gym.optical.fibre import FibreModel
+
+from .band_plan import BandPlan
 
 
 _VALID_QOT_CONSTRAINTS = frozenset({"ASE+NLI", "DIST"})
 _VALID_INTERFERER_PSD_MODES = frozenset({"cut", "actual"})
 _VALID_NLI_MODULATION_CORRECTIONS = frozenset({"egn_xci", "cfm2", "gn"})
 _VALID_ANALYSIS_DETAILS = frozenset({"full", "resources"})
+_VALID_LINK_LOADINGS = frozenset({"actual", "full"})
+
+DEFAULT_FREQUENCY_START = 3e8 / 1565e-9
+# Channel grid of most multi-band network studies (64 GBd on 75 GHz), e.g.
+# [Correia_2023_CLSBandOpticalNetwork] and [Teng_2025_DRLAssistedQoTAware] (see
+# config/band_plan.py for the references).
+DEFAULT_LOADING_CHANNEL_BANDWIDTH = 75e9
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,7 +60,9 @@ class ScenarioConfig:
     # x channel_width)), while the slot grid and the QoT use
     # ``frequency_slot_bandwidth``.
     channel_width: float | None = None
-    frequency_start: float = (3e8 / 1565e-9)
+    # Lower edge of slot 0 (Hz). With a ``band_plan``, leave the default to take
+    # it from the plan.
+    frequency_start: float = DEFAULT_FREQUENCY_START
     frequency_slot_bandwidth: float = 12.5e9
     launch_power_dbm: float = 0.0
     # Optional per-request launch powers (dBm): when set, every dynamic request
@@ -109,6 +121,27 @@ class ScenarioConfig:
     # depend on this value.
     request_buffer_limit: int = 8
     seed: int | None = None
+    # Multi-band systems (see docs/docs/multiband.md). A band plan defines the
+    # slot grid (``num_spectrum_resources`` must equal ``band_plan.num_slots``),
+    # reserves the guard gaps between bands, and selects the multi-band QoT model
+    # (inter-channel stimulated Raman scattering, frequency-dependent fibre,
+    # per-band noise figure and launch power). ``None`` keeps the single-band
+    # model with constant fibre parameters. The options below need a band plan.
+    band_plan: BandPlan | None = None
+    # Frequency-dependent fibre parameters; ``None`` uses ``FibreModel()``.
+    fibre: FibreModel | None = None
+    # Which channels cause Raman scattering and NLI on a link: "actual" uses the
+    # lightpaths established on it, so the GSNR of a lightpath changes with the
+    # traffic; "full" assumes that every link is always fully lit (idle channels
+    # filled with noise), so the GSNR does not depend on the traffic state.
+    link_loading: str = "actual"
+    # Width (Hz) of the loading channels of link_loading="full". Each one carries
+    # the scenario's launch power, so it sets the power density of the comb.
+    loading_channel_bandwidth: float = DEFAULT_LOADING_CHANNEL_BANDWIDTH
+    # ``None``: the launch power is per lightpath, whatever its width. When set
+    # (Hz), the launch power is that of a channel of this bandwidth and scales
+    # with the width of the lightpath (constant power spectral density).
+    launch_power_reference_bandwidth: float | None = None
 
     def __post_init__(self) -> None:
         if not self.scenario_id:
@@ -136,6 +169,12 @@ class ScenarioConfig:
                 "channel_width (GHz) must equal frequency_slot_bandwidth (Hz) / 1e9; "
                 "set only frequency_slot_bandwidth"
             )
+        if self.link_loading not in _VALID_LINK_LOADINGS:
+            raise ValueError("link_loading must be one of: " + ", ".join(sorted(_VALID_LINK_LOADINGS)))
+        if self.loading_channel_bandwidth <= 0:
+            raise ValueError("loading_channel_bandwidth must be positive")
+        if self.launch_power_reference_bandwidth is not None and self.launch_power_reference_bandwidth <= 0:
+            raise ValueError("launch_power_reference_bandwidth must be positive when provided")
         if self.nli_interferer_psd not in _VALID_INTERFERER_PSD_MODES:
             raise ValueError(
                 "nli_interferer_psd must be one of: " + ", ".join(sorted(_VALID_INTERFERER_PSD_MODES))
@@ -152,6 +191,7 @@ class ScenarioConfig:
                 "nli_modulation_correction must be one of: "
                 + ", ".join(sorted(_VALID_NLI_MODULATION_CORRECTIONS))
             )
+        self._validate_band_plan()
         if not 0.0 <= self.nli_coherence_epsilon < 1.0:
             raise ValueError("nli_coherence_epsilon must be in [0, 1)")
         for name in (
@@ -223,6 +263,64 @@ class ScenarioConfig:
         object.__setattr__(self, "request_buffer_limit", int(self.request_buffer_limit))
         if self.traffic_mode is TrafficMode.STATIC and self.traffic_source is None:
             raise ValueError("traffic_source is required when traffic_mode is static")
+
+    def _validate_band_plan(self) -> None:
+        """Check the multi-band options against each other and the slot grid."""
+        plan = self.band_plan
+        if plan is None:
+            for name, unset in (
+                ("fibre", self.fibre is None),
+                ("link_loading", self.link_loading == "actual"),
+                (
+                    "loading_channel_bandwidth",
+                    self.loading_channel_bandwidth == DEFAULT_LOADING_CHANNEL_BANDWIDTH,
+                ),
+                ("launch_power_reference_bandwidth", self.launch_power_reference_bandwidth is None),
+            ):
+                if not unset:
+                    raise ValueError(f"{name} is an option of the multi-band model and needs a band_plan")
+            return
+        if self.frequency_start == DEFAULT_FREQUENCY_START:
+            object.__setattr__(self, "frequency_start", plan.frequency_start)
+        for name, value, expected in (
+            ("num_spectrum_resources", self.num_spectrum_resources, plan.num_slots),
+            ("frequency_slot_bandwidth", self.frequency_slot_bandwidth, plan.slot_bandwidth),
+            ("frequency_start", self.frequency_start, plan.frequency_start),
+        ):
+            if not math.isclose(value, expected, rel_tol=1e-12):
+                raise ValueError(
+                    f"{name}={value!r} does not match band plan {plan.name!r}, which needs {expected!r}"
+                )
+        if self.nli_interferer_psd != "actual":
+            raise ValueError(
+                'the multi-band model needs nli_interferer_psd="actual": the Raman power transfer '
+                "and the per-band launch powers make the power density of every interferer its own"
+            )
+        if self.nli_modulation_correction not in {"cfm2", "gn"}:
+            raise ValueError(
+                'the multi-band model supports nli_modulation_correction="cfm2" or "gn"; the closed-form '
+                '"egn_xci" correction was derived for constant fibre parameters without Raman scattering'
+            )
+        if self.nli_include_interferers is False:
+            raise ValueError(
+                "the multi-band model always includes the interferers of a link; use "
+                'link_loading="full" for a GSNR that does not depend on the established lightpaths'
+            )
+        (self.fibre or FibreModel()).validate_range(plan.frequency_start, plan.frequency_end)
+
+    @property
+    def num_usable_slots(self) -> int:
+        """Slots that lightpaths can use: the whole grid, or the grid without the
+        guard gaps of the band plan."""
+        return self.num_spectrum_resources if self.band_plan is None else self.band_plan.num_usable_slots
+
+    def occupied_slot_end(self, service_slot_start: int, service_num_slots: int) -> int:
+        """End (exclusive) of the slots reserved by a lightpath: one guard slot
+        after it, unless it ends at the last slot of the grid or of its band."""
+        if self.band_plan is not None:
+            return self.band_plan.occupied_slot_end(service_slot_start, service_num_slots)
+        end = service_slot_start + service_num_slots
+        return end + 1 if end < self.num_spectrum_resources else end
 
     @property
     def resolved_channel_width(self) -> float:
@@ -310,4 +408,9 @@ class ScenarioConfig:
             self.enable_action_mask,
             self.include_mask_in_info,
             self.analysis_detail,
+            self.band_plan,
+            self.fibre,
+            self.link_loading,
+            self.loading_channel_bandwidth,
+            self.launch_power_reference_bandwidth,
         )

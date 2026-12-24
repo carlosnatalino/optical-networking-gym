@@ -12,6 +12,7 @@ from .bench.benchmarking import (
     benchmark_statistics_step_info,
 )
 from .bench.integrated_benchmarking import benchmark_simulator_episode, profile_simulator_episode
+from .config.band_plan import Band, BandPlan
 from .config.scenario import ScenarioConfig
 from .contracts.action_mask import ActionSelection
 from .contracts.allocation import Allocation
@@ -33,6 +34,7 @@ from .envs.optical_env import OpticalEnv
 from .features.action_mask import ActionMask
 from .features.observation import Observation
 from .features.reward_function import RewardFunction
+from .heuristics.band_heuristics import select_band_first_fit_action, select_band_first_fit_decision
 from .heuristics.dispatch import HEURISTIC_NAMES, select_heuristic_action
 from .heuristics.masked_heuristics import select_first_fit_action, select_random_action
 from .heuristics.runtime_heuristics import (
@@ -59,11 +61,13 @@ from .network.allocation import (
 )
 from .network.topology import Link, PathRecord, Span, SpanUpdate, TopologyModel
 from .network.traffic_table_io import read_traffic_table_jsonl, write_traffic_table_jsonl
+from .optical.fibre import FibreModel, RamanGainSpectrum
 from .optical.first_fit import (
     select_first_fit_action_from_env,
     shortest_available_path_first_fit_best_modulation,
 )
 from .optical.first_fit_example import run_episode as run_first_fit_episode
+from .optical.multiband_engine import MultibandQoTEngine, make_qot_engine
 from .optical.qot_engine import QoTEngine
 from .runtime.request_analysis import RequestAnalysis, RequestAnalysisEngine
 from .runtime.runtime_state import ActiveService, RuntimeState
@@ -71,6 +75,7 @@ from .runtime.simulator import Simulator
 from .runtime.step_info import StepInfo
 from .runtime.traffic_model import TrafficModel
 from .scenarios import build_scenario, build_scenario_grid, iter_scenarios, list_scenarios
+from .stats.spectrum import SpectrumMetrics, spectrum_metrics
 from .stats.statistics import Statistics
 
 __all__ = [
@@ -79,12 +84,16 @@ __all__ = [
     "ActiveService",
     "Allocation",
     "BUILTIN_TOPOLOGY_DIR",
+    "Band",
+    "BandPlan",
     "CandidateRewardMetrics",
+    "FibreModel",
     "HEURISTIC_NAMES",
     "Link",
     "MODULATION_CATALOG",
     "MaskMode",
     "Modulation",
+    "MultibandQoTEngine",
     "Observation",
     "ObservationSchema",
     "ObservationSnapshot",
@@ -93,6 +102,7 @@ __all__ = [
     "QoTEngine",
     "QoTRequest",
     "QoTResult",
+    "RamanGainSpectrum",
     "RequestAnalysis",
     "RequestAnalysisEngine",
     "RewardBreakdown",
@@ -106,6 +116,7 @@ __all__ = [
     "ServiceRequest",
     "Simulator",
     "Span",
+    "SpectrumMetrics",
     "SpanUpdate",
     "Statistics",
     "StatisticsSnapshot",
@@ -137,12 +148,15 @@ __all__ = [
     "iter_scenarios",
     "list_scenarios",
     "make_env",
+    "make_qot_engine",
     "occupied_slot_range",
     "path_is_free",
     "profile_simulator_episode",
     "read_traffic_table_jsonl",
     "resolve_topology",
     "run_first_fit_episode",
+    "select_band_first_fit_action",
+    "select_band_first_fit_decision",
     "select_disruption_aware_first_fit_action",
     "select_first_fit_action",
     "select_first_fit_action_from_env",
@@ -159,5 +173,6 @@ __all__ = [
     "select_random_runtime_action",
     "set_topology_dir",
     "shortest_available_path_first_fit_best_modulation",
+    "spectrum_metrics",
     "write_traffic_table_jsonl",
 ]

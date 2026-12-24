@@ -16,7 +16,7 @@ from optical_networking_gym.features.action_mask import ActionMask
 from optical_networking_gym.features.observation import Observation
 from optical_networking_gym.instrumentation.traces import write_step_trace_jsonl
 from optical_networking_gym.network.topology import SpanUpdate, TopologyModel
-from optical_networking_gym.optical.qot_engine import QoTEngine
+from optical_networking_gym.optical.multiband_engine import make_qot_engine
 from optical_networking_gym.features.reward_function import RewardFunction
 from optical_networking_gym.runtime.action_codec import (
     decode_action,
@@ -603,9 +603,9 @@ class Simulator:
                 service_slot_start=decoded_action.initial_slot,
                 service_num_slots=service_num_slots,
             )
-            occupied_slot_end_exclusive = decoded_action.initial_slot + service_num_slots
-            if occupied_slot_end_exclusive < self.config.num_spectrum_resources:
-                occupied_slot_end_exclusive += 1
+            occupied_slot_end_exclusive = self.config.occupied_slot_end(
+                decoded_action.initial_slot, service_num_slots
+            )
             candidate_payload = {
                 "path_k": int(path.k),
                 "path_node_names": [str(name) for name in path.node_names],
@@ -736,9 +736,7 @@ class Simulator:
         modulation = self.config.modulations[modulation_index]
         service_num_slots = int(analysis.required_slots_by_path_mod[decoded.path_index, decoded.modulation_offset])
         occupied_slot_start = decoded.initial_slot
-        occupied_slot_end_exclusive = decoded.initial_slot + service_num_slots
-        if occupied_slot_end_exclusive < self.config.num_spectrum_resources:
-            occupied_slot_end_exclusive += 1
+        occupied_slot_end_exclusive = self.config.occupied_slot_end(decoded.initial_slot, service_num_slots)
 
         allocation = Allocation.accept(
             path_index=decoded.path_index,
@@ -912,7 +910,7 @@ class Simulator:
         return float(analysis.path_route_rss_by_path[path_index])
 
     def _build_runtime_helpers(self, config: ScenarioConfig) -> None:
-        self.qot_engine = QoTEngine(config, self.topology)
+        self.qot_engine = make_qot_engine(config, self.topology)
         self.analysis_engine = RequestAnalysisEngine(config, self.topology, self.qot_engine)
         self.action_mask_builder = ActionMask(
             config,
