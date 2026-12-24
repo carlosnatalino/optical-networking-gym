@@ -1,5 +1,7 @@
 [build-system]
-requires = ["setuptools>=68", "wheel", "Cython>=3.0", "numpy"]
+# setuptools >= 77.0.1: first release that reads `license` as an SPDX expression
+# and `license-files` (PEP 639).
+requires = ["setuptools>=77.0.1", "wheel", "Cython>=3.0", "numpy"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -11,7 +13,11 @@ requires-python = ">=3.11"
 authors = [
     {name = "Carlos Natalino", email = "carlos.natalino@chalmers.se"},
 ]
-license = {text = "GPLv3"}
+license = "MIT AND BSD-3-Clause"
+# MIT is the project's own licence (LICENSE). BSD-3-Clause covers the material
+# ported from GNPy, the amplifier noise-figure models in
+# src/optical_networking_gym/network/equipment.py; LICENSE-gnpy is GNPy's notice.
+license-files = ["LICENSE", "tests/data/gnpy/LICENSE-gnpy"]
 keywords = ["optical networking", "reinforcement learning", "gym"]
 classifiers = [
     "Programming Language :: Python :: 3",
@@ -24,7 +30,9 @@ classifiers = [
 dependencies = ["gymnasium", "networkx", "numpy"]
 
 [project.optional-dependencies]
-dev = ["pytest", "coverage[toml]", "mypy", "ruff", "Cython>=3.0", "setuptools", "xarray", "h5netcdf", "h5py"]
+# setuptools: `python setup.py build_ext --inplace` runs with the environment's
+# setuptools, which must meet the same floor as build-system.requires.
+dev = ["pytest", "coverage[toml]", "mypy", "ruff", "Cython>=3.0", "setuptools>=77.0.1", "xarray", "h5netcdf", "h5py"]
 # xarray + h5netcdf/h5py: netCDF QoT datasets (examples/JOCN_Benchmark_2024/generate_dataset.py).
 research = ["matplotlib", "jupyterlab", "pandas", "xarray", "h5netcdf", "h5py"]
 

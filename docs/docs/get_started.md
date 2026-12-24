@@ -82,8 +82,6 @@ To include additional dependencies required for development and research activit
 pip install -e ".[dev,research]"
 ```
 
-**Note for Python 3.15**: both dependency groups include `h5py`, which does not publish Python 3.15 wheels yet ([h5py/h5py#2993](https://github.com/h5py/h5py/issues/2993)). On Python 3.15 it is built from source, so install the HDF5 library and its headers before running the commands of this section and of sections 5 and 6: `libhdf5-dev` on Debian/Ubuntu; on macOS the Homebrew formula `hdf5` should work but is untested. The project itself (`pip install -e .`) needs nothing extra, and on Python 3.11 to 3.14 the groups install from wheels.
-
 ## 5. Installing Development Dependencies
 
 If you have already installed the project, you can add development-specific dependencies with:
@@ -105,18 +103,15 @@ pip install -e ".[research]"
 To build the package and run tests with coverage reporting, use the following command:
 
 ```bash
-DEBUG=1 python setup.py clean --all build_ext --force --inplace && coverage run -m pytest && coverage report
+python setup.py clean --all build_ext --force --inplace && coverage run -m pytest && coverage report
 ```
 
 ### Breakdown of Commands:
 
-- `DEBUG=1`: Enables debug mode.
 - `python setup.py clean --all`: Cleans previous builds.
 - `build_ext --force --inplace`: Compiles Cython extensions.
 - `coverage run -m pytest`: Executes tests with coverage measurement.
 - `coverage report`: Generates a coverage report.
-
-**Note for Windows Users**: The `DEBUG=1` environment variable syntax may differ. You can set it using `set DEBUG=1` before running the command or adjust accordingly.
 
 ## 8. Configuring the Development Environment
 
@@ -205,6 +200,6 @@ After completing the installation steps, you're ready to develop and run simulat
 
 ## 12. License and Credits
 
-**Optical Networking Gym** is licensed under the [MIT License](https://github.com/carlosnatalino/optical-networking-gym/blob/main/LICENSE). We extend our gratitude to all contributors and the open-source community for their support and contributions.
+**Optical Networking Gym** is licensed under the [MIT License](https://github.com/carlosnatalino/optical-networking-gym/blob/main/LICENSE). Material that comes from [GNPy](https://github.com/Telecominfraproject/oopt-gnpy) keeps GNPy's [BSD 3-Clause License](https://github.com/carlosnatalino/optical-networking-gym/blob/main/tests/data/gnpy/LICENSE-gnpy): the example equipment files used by the tests, the amplifier noise-figure models ported in `network/equipment.py`, and the CORONET CONUS example topology. We extend our gratitude to all contributors and the open-source community for their support and contributions.
 
 ---

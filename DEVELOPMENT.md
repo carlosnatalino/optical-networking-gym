@@ -9,19 +9,10 @@ uv pip install -e ".[dev]"
 ```
 
 The `dev` extra installs `pytest`, `coverage`, `mypy`, `ruff`, `Cython`, and
-`setuptools`, plus `xarray`, `h5netcdf` and `h5py` for the netCDF dataset tests.
+`setuptools`.
 
 Python 3.11 to 3.15 is supported, and CI (`.github/workflows/build.yaml`) runs
 every step below on each of these versions on Linux.
-
-On Python 3.15 the `dev` and `research` extras need the HDF5 library and its
-headers installed first, because `h5py` publishes no Python 3.15 wheels yet
-([h5py/h5py#2993](https://github.com/h5py/h5py/issues/2993)) and is built from
-source: `libhdf5-dev` on Debian/Ubuntu (the 3.15 CI job installs it), or the
-Homebrew formula `hdf5` on macOS (this should work, but is untested). The
-package itself and its runtime dependencies need nothing extra. When `h5py`
-ships Python 3.15 wheels, remove the HDF5 step from the workflow and this
-paragraph.
 
 ## Building the Cython extensions
 
