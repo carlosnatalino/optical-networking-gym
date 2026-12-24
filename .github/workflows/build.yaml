@@ -38,3 +38,40 @@ jobs:
         run: |
           uv run coverage run -m pytest
           uv run coverage report -m
+      - name: Build sdist, build wheel from the sdist, test the installed wheel
+        run: |
+          dist="$RUNNER_TEMP/dist"
+          venv="$RUNNER_TEMP/wheel-env"
+          # Plain `uv build` makes the sdist and then builds the wheel from that
+          # sdist, not from the checkout, as installing the sdist would.
+          uv build --out-dir "$dist"
+          # The sdist ships the .pyx files and no generated C (MANIFEST.in);
+          # the wheel ships the compiled extensions and neither of the two.
+          if tar -tzf "$dist"/*.tar.gz | grep -E '\.(c|so)$'; then
+            echo "::error::generated files in the sdist"
+            exit 1
+          fi
+          if unzip -Z1 "$dist"/*.whl | grep -E '\.(c|pyx|pxd|pxi)$'; then
+            echo "::error::build inputs in the wheel"
+            exit 1
+          fi
+          uv venv "$venv"
+          uv pip install --python "$venv" "$dist"/*.whl
+          # One module per .pyx of the checkout. Run from outside the checkout,
+          # each must import as a compiled extension of the new environment,
+          # not as its pure-Python twin and not from the source tree.
+          modules=$(git ls-files 'src/*.pyx' | sed -e 's|^src/||' -e 's|\.pyx$||' -e 's|/|.|g')
+          cd "$RUNNER_TEMP"
+          "$venv/bin/python" -I - $modules <<'EOF'
+          import importlib
+          import sys
+          from importlib.machinery import EXTENSION_SUFFIXES
+
+          assert sys.argv[1:], "no .pyx found in the checkout"
+          for name in sys.argv[1:]:
+              path = importlib.import_module(name).__file__
+              print(name, "->", path)
+              assert path.startswith(sys.prefix), f"{name}: not from the new environment"
+              assert path.endswith(tuple(EXTENSION_SUFFIXES)), f"{name}: not a compiled extension"
+          EOF
+          "$venv/bin/python" -I "$GITHUB_WORKSPACE/examples/quickstart/basic_first_fit.py"

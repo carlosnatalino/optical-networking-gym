@@ -49,6 +49,26 @@
   higher") say the same. `requires-python` stays `>=3.11`, without an upper
   bound, so installation on a newer Python is not refused.
 
+### Fixed
+
+- A wheel can be built from the source distribution again. The sdist held the
+  C files generated from the Cython kernels but not the `.pyx` files that
+  `setup.py` names, so every build from it stopped with
+  `'...allocation_kernel.pyx' doesn't match any files`: plain `uv build`,
+  which builds the wheel from the sdist, and `pip install` of the sdist.
+  Installing from a checkout was not affected. A new `MANIFEST.in` puts
+  `*.pyx`, `*.pxd` and `*.pxi` under `src/` into the sdist, by pattern, and
+  keeps the generated `.c` files out. Generated C depends on the numpy it was
+  generated against, and a `.c` generated with numpy 2.5 (Python 3.12 and
+  later) does not compile against numpy 2.4 (Python 3.11); with the `.pyx`
+  present, a build generates its own. The wheel changes too: it no longer
+  carries the three generated `.c` files, which it had picked up from the
+  sdist file list and never used, and it does not carry the `.pyx` files
+  (`[tool.setuptools.exclude-package-data]`). Its modules, compiled
+  extensions, topology files and metadata are unchanged. CI now builds the
+  sdist, builds a wheel from it, installs that wheel into a fresh environment
+  and checks that the compiled kernels are the ones imported.
+
 ## 0.4.0
 
 ### Added
