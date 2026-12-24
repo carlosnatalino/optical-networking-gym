@@ -3,7 +3,7 @@ An Open-Source Toolkit for Benchmarking Resource Assignment Problems in Optical 
 
 ## Installation
 
-Python 3.11 to 3.14 is supported. CI runs the build, the lint and type checks
+Python 3.11 to 3.15 is supported. CI runs the build, the lint and type checks
 and the test suite on each of these versions, on Linux.
 
 We recommend [uv](https://docs.astral.sh/uv/) for environment management:

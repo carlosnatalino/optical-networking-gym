@@ -19,6 +19,11 @@
   T-API files. New example topology
   `examples/topologies/coronet_tapi_topology_context.json` (CORONET CONUS,
   75 ROADMs, 99 links). Closes #3.
+- Python 3.15 is now a supported version and part of the CI matrix. No source
+  change was needed: on 3.15 the Cython extensions build, the test suite, the
+  lint and the type checks pass, and five reference episodes are bit-identical
+  to Python 3.13. The free-threaded build (3.15t) is not supported, because
+  importing the extensions re-enables the GIL.
 
 ### Changed
 
@@ -43,7 +48,7 @@
   be valid exactly by one definition`), so a development environment created
   earlier with an older setuptools needs `uv pip install -e ".[dev]"` once
   more before `python setup.py build_ext --inplace`.
-- The supported Python versions are now stated: 3.11 to 3.14, the versions CI
+- The supported Python versions are now stated: 3.11 to 3.15, the versions CI
   tests. `pyproject.toml` lists them as trove classifiers, and the README,
   `DEVELOPMENT.md` and `docs/docs/get_started.md` (which said "Python 3.8 or
   higher") say the same. `requires-python` stays `>=3.11`, without an upper
