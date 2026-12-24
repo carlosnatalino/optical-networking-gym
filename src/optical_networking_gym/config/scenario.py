@@ -12,11 +12,16 @@ import numpy as np
 from optical_networking_gym.contracts.enums import MaskMode, RewardProfile, TrafficMode
 from optical_networking_gym.contracts.modulation import Modulation
 
+from .multicore import FibreLike, MultiCoreFibre, SlotSegment
+
 
 _VALID_QOT_CONSTRAINTS = frozenset({"ASE+NLI", "DIST"})
 _VALID_INTERFERER_PSD_MODES = frozenset({"cut", "actual"})
 _VALID_NLI_MODULATION_CORRECTIONS = frozenset({"egn_xci", "cfm2", "gn"})
 _VALID_ANALYSIS_DETAILS = frozenset({"full", "resources"})
+_VALID_XT_LOADINGS = frozenset({"actual", "full", "off"})
+_VALID_XT_CONSTRAINTS = frozenset({"noise", "threshold", "noise+threshold"})
+_VALID_CORE_SWITCHING = frozenset({"first_fit", "least_crosstalk"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,6 +29,7 @@ class ScenarioConfig:
     scenario_id: str
     topology_id: str
     k_paths: int
+    # Slots of the spectrum grid (of every core, with a multi-core fibre).
     num_spectrum_resources: int
     topology_dir: str | Path | None = None
     episode_length: int = 1_000
@@ -109,6 +115,32 @@ class ScenarioConfig:
     # depend on this value.
     request_buffer_limit: int = 8
     seed: int | None = None
+    # Multi-core fibres (see docs/docs/multicore.md). The number of cores is enough:
+    # ``multicore_fibre=7`` is a hexagonal 7-core fibre with documented defaults. A layout
+    # name, an adjacency matrix, a preset of ``MULTICORE_FIBRES`` or a ``MultiCoreFibre``
+    # are accepted too; the value is stored as a ``MultiCoreFibre``. Every core has its own
+    # grid of ``num_spectrum_resources`` slots. ``None`` keeps single-core fibres. The
+    # options below need a multi-core fibre.
+    multicore_fibre: FibreLike | None = None
+    # Which slots of the adjacent cores carry light: "actual", those of the established
+    # lightpaths, so the crosstalk changes with the traffic; "full", all of them (the
+    # worst case per core); "off", none (cores without crosstalk).
+    xt_loading: str = "actual"
+    # Margin (dB) added to the mean crosstalk. The mean is what matters for coherent
+    # channels, which average the crosstalk over their bandwidth. 7.7 dB (8 dB in some
+    # papers) is the level that a narrow-band crosstalk exceeds with a probability of 1e-4.
+    xt_margin_db: float = 0.0
+    # How the crosstalk limits a lightpath: "noise" adds it to the GSNR; "threshold" keeps
+    # it out of the GSNR and compares it with ``Modulation.inband_xt``, as papers that
+    # combine it with a reach table do (it works with ``qot_constraint="DIST"`` too);
+    # "noise+threshold" does both and so counts the crosstalk twice, because a threshold
+    # already is the crosstalk that costs 1 dB of GSNR.
+    xt_constraint: str = "noise"
+    # ``None``: a lightpath uses the same core on every link (core continuity). Otherwise
+    # nodes can switch cores, a start slot is a slot of the common grid, and the core of
+    # each link is chosen by this rule: "first_fit" (lowest index) or "least_crosstalk"
+    # (fewest lit neighbours over the slots of the lightpath).
+    core_switching: str | None = None
 
     def __post_init__(self) -> None:
         if not self.scenario_id:
@@ -223,6 +255,105 @@ class ScenarioConfig:
         object.__setattr__(self, "request_buffer_limit", int(self.request_buffer_limit))
         if self.traffic_mode is TrafficMode.STATIC and self.traffic_source is None:
             raise ValueError("traffic_source is required when traffic_mode is static")
+        self._validate_multicore_options()
+
+    def _validate_multicore_options(self) -> None:
+        """Check the multi-core options and resolve the fibre."""
+        for name, valid in (
+            ("xt_loading", _VALID_XT_LOADINGS),
+            ("xt_constraint", _VALID_XT_CONSTRAINTS),
+        ):
+            if getattr(self, name) not in valid:
+                raise ValueError(f"{name} must be one of: " + ", ".join(sorted(valid)))
+        if self.core_switching is not None and self.core_switching not in _VALID_CORE_SWITCHING:
+            raise ValueError(
+                "core_switching must be None or one of: " + ", ".join(sorted(_VALID_CORE_SWITCHING))
+            )
+        if not math.isfinite(self.xt_margin_db) or self.xt_margin_db < 0.0:
+            raise ValueError("xt_margin_db must be finite and non-negative")
+        if self.multicore_fibre is None:
+            for name, unset in (
+                ("xt_loading", self.xt_loading == "actual"),
+                ("xt_margin_db", self.xt_margin_db == 0.0),
+                ("xt_constraint", self.xt_constraint == "noise"),
+                ("core_switching", self.core_switching is None),
+            ):
+                if not unset:
+                    raise ValueError(
+                        f"{name} is an option of the multi-core model and needs a multicore_fibre"
+                    )
+            return
+        object.__setattr__(self, "multicore_fibre", MultiCoreFibre.resolve(self.multicore_fibre))
+        if "threshold" in self.xt_constraint:
+            missing = [
+                modulation.name for modulation in self.modulations if not modulation.inband_xt < 0.0
+            ]
+            if missing:
+                raise ValueError(
+                    f"xt_constraint={self.xt_constraint!r} needs a negative Modulation.inband_xt "
+                    "(dB) for every format; missing: " + ", ".join(missing)
+                )
+
+    @property
+    def resolved_multicore_fibre(self) -> MultiCoreFibre | None:
+        """``multicore_fibre`` after ``__post_init__`` resolution."""
+        fibre = self.multicore_fibre
+        assert fibre is None or isinstance(fibre, MultiCoreFibre)  # resolved in __post_init__
+        return fibre
+
+    @property
+    def num_cores(self) -> int:
+        """Cores of every fibre."""
+        fibre = self.resolved_multicore_fibre
+        return 1 if fibre is None else fibre.num_cores
+
+    @property
+    def slots_per_link(self) -> int:
+        """Length of the slot axis of a link: the grids of its cores, one after the
+        other. Slot ``s`` of core ``c`` is entry ``c * num_spectrum_resources + s``."""
+        return self.num_spectrum_resources * self.num_cores
+
+    @property
+    def num_usable_slots(self) -> int:
+        """Slots of a link that lightpaths can use."""
+        return self.slots_per_link
+
+    @property
+    def num_start_slots(self) -> int:
+        """Start slots an action can choose from: every slot of every core or, with core
+        switching, the slots of the grid that all cores share."""
+        if self.multicore_fibre is None or self.core_switching is not None:
+            return self.num_spectrum_resources
+        return self.slots_per_link
+
+    @property
+    def link_segments(self) -> tuple[SlotSegment, ...]:
+        """Parts of the slot axis of a link that a lightpath cannot leave: its cores."""
+        slots = self.num_spectrum_resources
+        return tuple(SlotSegment(core * slots, slots) for core in range(self.num_cores))
+
+    @property
+    def start_segments(self) -> tuple[SlotSegment, ...]:
+        """Like :attr:`link_segments`, for the axis of the start slots of the actions."""
+        if self.core_switching is not None:
+            return (SlotSegment(0, self.num_spectrum_resources),)
+        return self.link_segments
+
+    def core_and_slot(self, slot_index: int) -> tuple[int, int]:
+        """Core and slot on its grid of an entry of the slot axis of a link."""
+        return divmod(slot_index, self.num_spectrum_resources)
+
+    def slot_index(self, core: int, slot: int) -> int:
+        """Entry of the slot axis of a link that holds slot ``slot`` of core ``core``."""
+        return core * self.num_spectrum_resources + slot
+
+    def occupied_slot_end(self, service_slot_start: int, service_num_slots: int) -> int:
+        """End (exclusive) of the slots reserved by a lightpath: one guard slot after it,
+        unless it ends at the last slot of the grid of its core."""
+        end = service_slot_start + service_num_slots
+        # A lightpath lies inside one core, so it ends at the end of a grid exactly when
+        # the end is a multiple of the slots per core.
+        return end if end % self.num_spectrum_resources == 0 else end + 1
 
     @property
     def resolved_channel_width(self) -> float:
@@ -310,4 +441,9 @@ class ScenarioConfig:
             self.enable_action_mask,
             self.include_mask_in_info,
             self.analysis_detail,
+            self.multicore_fibre,
+            self.xt_loading,
+            self.xt_margin_db,
+            self.xt_constraint,
+            self.core_switching,
         )

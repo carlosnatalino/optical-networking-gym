@@ -52,6 +52,9 @@ class StepInfo:
             "terminated": terminated,
             "truncated": truncated,
         }
+        if transition.allocation.cores is not None:
+            info["chosen_cores"] = transition.allocation.cores
+            info["xt_db"] = transition.xt_db
         if transition.action is not None:
             info["action"] = transition.action
         if transition.mask is not None:

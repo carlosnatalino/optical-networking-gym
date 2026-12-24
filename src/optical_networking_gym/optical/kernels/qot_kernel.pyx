@@ -652,6 +652,7 @@ def summarize_candidate_starts(
     bint cfm2=False,
     double cut_phi=0.0,
     object running_rho=None,
+    object candidate_nsr=None,
 ):
     cdef Py_ssize_t n_spans = span_lengths_km.shape[0]
     cdef Py_ssize_t candidate_count = candidate_starts.shape[0]
@@ -717,6 +718,14 @@ def summarize_candidate_starts(
     cdef cnp.float64_t[:] osnr_margin_view = osnr_margin
     cdef cnp.float64_t[:] nli_share_view = nli_share
     cdef cnp.float64_t[:] worst_link_nli_share_view = worst_link_nli_share_values
+    # Extra NSR of every candidate (inter-core crosstalk), NULL without any.
+    cdef cnp.ndarray extra_by_candidate = None
+    cdef const double* extra_by_candidate_ptr = NULL
+    if candidate_nsr is not None:
+        extra_by_candidate = np.ascontiguousarray(candidate_nsr, dtype=np.float64)
+        if extra_by_candidate.shape[0] != candidate_count:
+            raise ValueError("candidate_nsr must have one entry per candidate start")
+        extra_by_candidate_ptr = _f64_ptr(extra_by_candidate)
     # The candidate loop cannot raise, so the scratch is freed right after it.
     cdef double* scratch_ptr = _phi_scratch(running_offsets, link_count)
 
@@ -785,7 +794,11 @@ def summarize_candidate_starts(
         if nli_scale != 1.0:
             acc_gsnr += (nli_scale - 1.0) * acc_nli_raw
             acc_nli *= nli_scale
-        acc_gsnr += extra_nsr
+        if extra_by_candidate_ptr == NULL:
+            acc_gsnr += extra_nsr
+        else:
+            # The rounding of ``path_noise`` with the sum as its ``extra_nsr``.
+            acc_gsnr += extra_nsr + extra_by_candidate_ptr[candidate_pos]
         osnr = 10.0 * log10(1.0 / acc_gsnr)
         total_nli_share = acc_nli / (acc_ase + acc_nli) if (acc_ase > 0.0 or acc_nli > 0.0) else 0.0
         meets_threshold_view[candidate_pos] = osnr >= threshold

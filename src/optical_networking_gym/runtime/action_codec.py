@@ -8,13 +8,18 @@ from optical_networking_gym.config.scenario import ScenarioConfig
 
 @dataclass(frozen=True, slots=True)
 class EncodedAction:
+    """Decoded action. With multi-core fibres ``initial_slot`` is an entry of the slot
+    axis of a link, on which the grids of the cores follow each other, so it selects the
+    core and the start slot (``ScenarioConfig.core_and_slot``). With core switching it is a
+    slot of the grid that all cores share."""
+
     path_index: int
     modulation_offset: int
     initial_slot: int
 
 
 def total_actions(config: ScenarioConfig) -> int:
-    return (config.k_paths * config.resolved_modulations_to_consider * config.num_spectrum_resources) + 1
+    return (config.k_paths * config.resolved_modulations_to_consider * config.num_start_slots) + 1
 
 
 def reject_action(config: ScenarioConfig) -> int:
@@ -28,12 +33,9 @@ def encode_action(
     modulation_offset: int,
     initial_slot: int,
 ) -> int:
-    path_stride = config.resolved_modulations_to_consider * config.num_spectrum_resources
-    return int(
-        (path_index * path_stride)
-        + (modulation_offset * config.num_spectrum_resources)
-        + initial_slot
-    )
+    start_slots = config.num_start_slots
+    path_stride = config.resolved_modulations_to_consider * start_slots
+    return int((path_index * path_stride) + (modulation_offset * start_slots) + initial_slot)
 
 
 def decode_action(config: ScenarioConfig, action: int) -> EncodedAction | None:
@@ -42,11 +44,12 @@ def decode_action(config: ScenarioConfig, action: int) -> EncodedAction | None:
     if action == reject_action(config):
         return None
 
-    path_stride = config.resolved_modulations_to_consider * config.num_spectrum_resources
+    start_slots = config.num_start_slots
+    path_stride = config.resolved_modulations_to_consider * start_slots
     path_index = action // path_stride
     modulation_and_slot = action % path_stride
-    modulation_offset = modulation_and_slot // config.num_spectrum_resources
-    initial_slot = modulation_and_slot % config.num_spectrum_resources
+    modulation_offset = modulation_and_slot // start_slots
+    initial_slot = modulation_and_slot % start_slots
     return EncodedAction(
         path_index=int(path_index),
         modulation_offset=int(modulation_offset),

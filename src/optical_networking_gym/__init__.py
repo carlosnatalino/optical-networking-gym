@@ -12,6 +12,14 @@ from .bench.benchmarking import (
     benchmark_statistics_step_info,
 )
 from .bench.integrated_benchmarking import benchmark_simulator_episode, profile_simulator_episode
+from .config.multicore import (
+    CORE_LAYOUTS,
+    MULTICORE_FIBRES,
+    CoreLayout,
+    MultiCoreFibre,
+    xt_db_per_km_from_geometry,
+    xt_db_per_km_from_measurement,
+)
 from .config.scenario import ScenarioConfig
 from .contracts.action_mask import ActionSelection
 from .contracts.allocation import Allocation
@@ -33,6 +41,7 @@ from .envs.optical_env import OpticalEnv
 from .features.action_mask import ActionMask
 from .features.observation import Observation
 from .features.reward_function import RewardFunction
+from .heuristics.core_heuristics import select_core_first_fit_action, select_core_first_fit_decision
 from .heuristics.dispatch import HEURISTIC_NAMES, select_heuristic_action
 from .heuristics.masked_heuristics import select_first_fit_action, select_random_action
 from .heuristics.runtime_heuristics import (
@@ -52,6 +61,7 @@ from .heuristics.runtime_heuristics import (
 from .network.allocation import (
     available_slots_for_path,
     build_first_fit_allocation,
+    candidate_start_indices,
     candidate_starts,
     compute_required_slots,
     occupied_slot_range,
@@ -71,6 +81,7 @@ from .runtime.simulator import Simulator
 from .runtime.step_info import StepInfo
 from .runtime.traffic_model import TrafficModel
 from .scenarios import build_scenario, build_scenario_grid, iter_scenarios, list_scenarios
+from .stats.spectrum import SpectrumMetrics, crosstalk_per_slot, spectrum_metrics
 from .stats.statistics import Statistics
 
 __all__ = [
@@ -79,12 +90,16 @@ __all__ = [
     "ActiveService",
     "Allocation",
     "BUILTIN_TOPOLOGY_DIR",
+    "CORE_LAYOUTS",
     "CandidateRewardMetrics",
+    "CoreLayout",
     "HEURISTIC_NAMES",
     "Link",
     "MODULATION_CATALOG",
+    "MULTICORE_FIBRES",
     "MaskMode",
     "Modulation",
+    "MultiCoreFibre",
     "Observation",
     "ObservationSchema",
     "ObservationSnapshot",
@@ -107,6 +122,7 @@ __all__ = [
     "Simulator",
     "Span",
     "SpanUpdate",
+    "SpectrumMetrics",
     "Statistics",
     "StatisticsSnapshot",
     "Status",
@@ -131,8 +147,10 @@ __all__ = [
     "build_runtime_heuristic_context",
     "build_scenario",
     "build_scenario_grid",
+    "candidate_start_indices",
     "candidate_starts",
     "compute_required_slots",
+    "crosstalk_per_slot",
     "get_modulations",
     "iter_scenarios",
     "list_scenarios",
@@ -143,6 +161,8 @@ __all__ = [
     "read_traffic_table_jsonl",
     "resolve_topology",
     "run_first_fit_episode",
+    "select_core_first_fit_action",
+    "select_core_first_fit_decision",
     "select_disruption_aware_first_fit_action",
     "select_first_fit_action",
     "select_first_fit_action_from_env",
@@ -159,5 +179,8 @@ __all__ = [
     "select_random_runtime_action",
     "set_topology_dir",
     "shortest_available_path_first_fit_best_modulation",
+    "spectrum_metrics",
     "write_traffic_table_jsonl",
+    "xt_db_per_km_from_geometry",
+    "xt_db_per_km_from_measurement",
 ]

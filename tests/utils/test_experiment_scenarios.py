@@ -30,6 +30,13 @@ def test_list_scenarios_returns_stable_names() -> None:
         "nobel_eu_publication",
         "nobel_eu_disruptions",
         "jocn_benchmark",
+        "nobel_eu_multicore_4",
+        "nobel_eu_multicore_7",
+        "nobel_eu_multicore_19",
+        "nsfnet_multicore_7",
+        "nsfnet_teng_2024_3core",
+        "nsfnet_teng_2024_7core",
+        "nsfnet_teng_2024_12core",
     )
 
 

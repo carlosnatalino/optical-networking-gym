@@ -12,6 +12,11 @@ extensions = [
         include_dirs=[numpy.get_include()],
     ),
     Extension(
+        "optical_networking_gym.optical.kernels.crosstalk_kernel",
+        ["src/optical_networking_gym/optical/kernels/crosstalk_kernel.pyx"],
+        include_dirs=[numpy.get_include()],
+    ),
+    Extension(
         "optical_networking_gym.optical.kernels.qot_kernel",
         ["src/optical_networking_gym/optical/kernels/qot_kernel.pyx"],
         include_dirs=[numpy.get_include()],

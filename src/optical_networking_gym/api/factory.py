@@ -57,6 +57,7 @@ def make_env(
     capture_step_trace: bool = False,
     request_buffer_limit: int | object = _UNSET,
     analysis_detail: str | object = _UNSET,
+    multicore_fibre: object = _UNSET,
 ) -> OpticalEnv:
     """Build an :class:`OpticalEnv` from a scenario preset, complete config, or flat facade.
 
@@ -86,6 +87,10 @@ def make_env(
         `num_spectrum_resources`, `channel_width`, `frequency_start`,
         `frequency_slot_bandwidth`, `launch_power_dbm`, `margin`, `bandwidth`,
         `measure_disruptions`, `drop_on_disruption`.
+        `multicore_fibre`: Multi-core fibres: the number of cores (e.g. `7`), a
+        layout or fibre name, or a `MultiCoreFibre`. Every core has a grid of
+        `num_spectrum_resources` slots. The other multi-core options are fields
+        of `ScenarioConfig` (see `docs/docs/multicore.md`).
 
     Routing / modulation:
         `modulation_names`, `modulations_to_consider`, `mask_mode`,
@@ -152,6 +157,7 @@ def make_env(
         _add_if_set(scenario_overrides, "bandwidth", bandwidth)
         _add_if_set(scenario_overrides, "request_buffer_limit", request_buffer_limit)
         _add_if_set(scenario_overrides, "analysis_detail", analysis_detail)
+        _add_if_set(scenario_overrides, "multicore_fibre", multicore_fibre)
         resolved_config = build_scenario(scenario, **scenario_overrides)
     else:
         if topology_name is None:
@@ -200,6 +206,7 @@ def make_env(
             capture_step_trace=capture_step_trace,
             request_buffer_limit=_value_or_default(request_buffer_limit, 8),
             analysis_detail=_value_or_default(analysis_detail, "full"),
+            multicore_fibre=_value_or_default(multicore_fibre, None),
             seed=_value_or_default(seed, 42),
         )
 

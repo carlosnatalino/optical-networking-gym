@@ -43,7 +43,7 @@ class Observation:
             path_slot_feature_names=analysis_engine.path_slot_feature_names,
             k_paths=config.k_paths,
             modulation_count=config.resolved_modulations_to_consider,
-            num_spectrum_resources=config.num_spectrum_resources,
+            num_spectrum_resources=config.num_start_slots,
         )
         self.empty_observation = np.empty(0, dtype=np.float32)
 
