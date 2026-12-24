@@ -3,6 +3,9 @@ An Open-Source Toolkit for Benchmarking Resource Assignment Problems in Optical 
 
 ## Installation
 
+Python 3.11 to 3.14 is supported. CI runs the build, the lint and type checks
+and the test suite on each of these versions, on Linux.
+
 We recommend [uv](https://docs.astral.sh/uv/) for environment management:
 
 ```bash
@@ -89,3 +92,18 @@ After that, we can accept pull requests.
 # Maintainers
 
 - Carlos Natalino <carlos.natalino@chalmers.se>
+
+# License
+
+Optical Networking Gym is licensed under the [MIT License](LICENSE).
+
+Material that comes from [GNPy](https://github.com/Telecominfraproject/oopt-gnpy)
+keeps GNPy's BSD 3-Clause License, reproduced in
+[`tests/data/gnpy/LICENSE-gnpy`](tests/data/gnpy/LICENSE-gnpy):
+
+- the example equipment files under `tests/data/gnpy/` (test data, unmodified
+  copies);
+- the amplifier noise-figure models in
+  `src/optical_networking_gym/network/equipment.py`, which are ported from GNPy;
+- `examples/topologies/coronet_tapi_topology_context.json`, which is GNPy's
+  CORONET CONUS example topology converted to a T-API topology context.

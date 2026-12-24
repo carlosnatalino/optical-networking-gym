@@ -20,6 +20,35 @@
   `examples/topologies/coronet_tapi_topology_context.json` (CORONET CONUS,
   75 ROADMs, 99 links). Closes #3.
 
+### Changed
+
+- The project is now licensed under the MIT License. Until now the repository
+  contradicted itself: `LICENSE` held the GPLv3 text and `pyproject.toml`
+  declared `GPLv3`, while `docs/docs/get_started.md` said MIT. `LICENSE` is
+  now the MIT text and the README has a License section. MIT applies from
+  this change onwards; revisions obtained before it remain available under
+  GPLv3. Material that comes from GNPy keeps GNPy's BSD 3-Clause License
+  (`tests/data/gnpy/LICENSE-gnpy`, now also shipped in the sdist and the
+  wheel): the example equipment files under `tests/data/gnpy/`, the amplifier
+  noise-figure models ported in `network/equipment.py`, and the CORONET CONUS
+  example topology. Because the wheel contains that ported code, the package
+  metadata says `License-Expression: MIT AND BSD-3-Clause`: MIT for the
+  project, BSD-3-Clause for the GNPy material.
+- Building needs setuptools 77.0.1 or newer (it was 68), in
+  `build-system.requires` and in the `dev` extra. `pyproject.toml` now gives
+  the licence as an SPDX expression with `license-files` (PEP 639), in place
+  of the `license = {text = ...}` table. setuptools has deprecated the table
+  and warned on every build that such builds are no longer supported after
+  2027-02-18. An older setuptools rejects the new form (`project.license must
+  be valid exactly by one definition`), so a development environment created
+  earlier with an older setuptools needs `uv pip install -e ".[dev]"` once
+  more before `python setup.py build_ext --inplace`.
+- The supported Python versions are now stated: 3.11 to 3.14, the versions CI
+  tests. `pyproject.toml` lists them as trove classifiers, and the README,
+  `DEVELOPMENT.md` and `docs/docs/get_started.md` (which said "Python 3.8 or
+  higher") say the same. `requires-python` stays `>=3.11`, without an upper
+  bound, so installation on a newer Python is not refused.
+
 ## 0.4.0
 
 ### Added
